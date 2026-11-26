@@ -9,29 +9,5 @@
   },
   "enabledPlugins": {
     "go-lsp@local": true
-  },
-  "hooks": {
-    "Stop": [
-      {
-        "matcher": "",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "mise exec -- goimports -w ."
-          }
-        ]
-      }
-    ],
-    "SubagentStop": [
-      {
-        "matcher": "",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "mise exec -- goimports -w ."
-          }
-        ]
-      }
-    ]
   }
 }
