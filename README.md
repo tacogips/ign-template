@@ -62,6 +62,41 @@ ign checkout github.com/tacogips/ign-template/swift-v1 --dry-run
 ign checkout github.com/tacogips/ign-template/tauri-v1 --dry-run
 ```
 
+## Lean 4 Verification
+
+Every generated project declares Lean 4.36.0 and Lake in mise. Enable the
+project's `.envrc` with direnv before installing to keep mise's toolchain
+storage under the project's `.mise/` directory.
+
+```bash
+# Install and run Lean without installing the application's other tools.
+mise install github:leanprover/lean4
+mise run --skip-tools verify:lean
+mise run --skip-tools verify:lean -- verification/MyProof.lean
+```
+
+After a full `mise install`, run `mise run verify:lean` directly. The task
+checks the included smoke proof by default and treats warnings, including
+incomplete proofs using `sorry`, as errors. The smoke proof uses only the Lean
+standard library. If your proofs use external Lean libraries, declare those
+dependencies in a Lake package and build it with
+`mise exec github:leanprover/lean4 -- lake build --wfail`.
+
+Lean checks properties expressed in your proof files. To connect a proof to an
+implementation, model its contract in Lean and test that contract through the
+template's native toolchain.
+
+| Template | Native dependencies and checks |
+|----------|-------------------------------|
+| `bun-ts-v1` | Bun, TypeScript, and Vitest via `bun install`, then `mise run typecheck` and `mise run test` |
+| `general-v1` | Standalone Lean proofs require no Node.js or browser dependencies |
+| `go-v1` | Go and the project's Go modules via `mise run test` |
+| `ios-app-v1` | Xcode and the iOS SDK for `mise run build:app` and simulator checks |
+| `python-v1` | Python, uv, and pytest via `mise run test` |
+| `rust-v1` | Rust and Cargo via `mise run test-cargo`, or cargo-nextest via `mise run test` |
+| `swift-v1` | Swift and SwiftPM via `mise run test` |
+| `tauri-v1` | Bun, Rust, Cargo, and platform Tauri libraries via `mise run verify` |
+
 ## Development Environment
 
 This repository includes a mise configuration for reproducible tooling and tasks:
