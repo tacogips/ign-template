@@ -1,5 +1,13 @@
 min_version = "2026.8.3"
 
+[vars]
+# Use a separate user cache for each project, even without direnv.
+project_tool_cache = "${XDG_CACHE_HOME:-${HOME}/.cache}/mise-projects/{{ config_root | hash }}/tools"
+
+[env]
+BUNDLE_USER_CACHE = "{{ vars.project_tool_cache }}/bundle"
+PRE_COMMIT_HOME = "{{ vars.project_tool_cache }}/pre-commit"
+
 [[hooks.enter]]
 shell = "bash"
 script = '''
