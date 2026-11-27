@@ -33,4 +33,5 @@ htmlcov/
 ## tmp and local outputs
 **/tmp
 
+/.mise/
 mise.local.toml

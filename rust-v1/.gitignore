@@ -51,4 +51,5 @@
 *.profdata
 tarpaulin-report.html
 
+/.mise/
 mise.local.toml

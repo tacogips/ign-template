@@ -36,4 +36,5 @@ logs/
 __pycache__/
 *.py[cod]
 
+/.mise/
 mise.local.toml

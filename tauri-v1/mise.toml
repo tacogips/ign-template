@@ -1,13 +1,19 @@
 min_version = "2026.8.3"
 
 [vars]
-# Use a separate user cache for each project, even without direnv.
-project_tool_cache = "${XDG_CACHE_HOME:-${HOME}/.cache}/mise-projects/{{ config_root | hash }}/tools"
+# Template authors use the repository's .mise directory. Generated projects use their own.
+project_tool_cache = '''
+{%- if [config_root, "ign-template.json"] | join_path is exists -%}
+{{ config_root | dirname }}/.mise/templates/{{ config_root | basename }}/cache
+{%- else -%}
+{{ config_root }}/.mise/cache
+{%- endif -%}
+'''
 
 [env]
 BUN_INSTALL_CACHE_DIR = "{{ vars.project_tool_cache }}/bun"
-# Cargo uses the existing Cargo home for registry configuration and credentials.
-# To isolate Cargo explicitly, set CARGO_HOME in your environment or mise.local.toml.
+# Set CARGO_HOME explicitly to reuse registry configuration and credentials.
+CARGO_HOME = "${CARGO_HOME:-{{ vars.project_tool_cache }}/cargo}"
 PRE_COMMIT_HOME = "{{ vars.project_tool_cache }}/pre-commit"
 
 [[hooks.enter]]

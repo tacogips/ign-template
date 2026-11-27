@@ -1,8 +1,14 @@
 min_version = "2026.8.3"
 
 [vars]
-# Use a separate user cache for each project, even without direnv.
-project_tool_cache = "${XDG_CACHE_HOME:-${HOME}/.cache}/mise-projects/{{ config_root | hash }}/tools"
+# Template authors use the repository's .mise directory. Generated projects use their own.
+project_tool_cache = '''
+{%- if [config_root, "ign-template.json"] | join_path is exists -%}
+{{ config_root | dirname }}/.mise/templates/{{ config_root | basename }}/cache
+{%- else -%}
+{{ config_root }}/.mise/cache
+{%- endif -%}
+'''
 
 [env]
 BUNDLE_USER_CACHE = "{{ vars.project_tool_cache }}/bundle"

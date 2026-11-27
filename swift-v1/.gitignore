@@ -27,4 +27,5 @@ temp/
 logs/
 *.log
 
+/.mise/
 mise.local.toml

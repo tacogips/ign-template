@@ -48,4 +48,5 @@ coverage/
 # Implementation progress lock file
 impl-plans/.progress.lock
 
+/.mise/
 mise.local.toml

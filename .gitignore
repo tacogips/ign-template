@@ -37,4 +37,5 @@
 
 ## go binaries
 
+/.mise/
 mise.local.toml

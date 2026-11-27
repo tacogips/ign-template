@@ -48,4 +48,5 @@ impl-plans/.progress.lock
 # Private files
 .private*/
 
+/.mise/
 mise.local.toml

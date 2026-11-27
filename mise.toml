@@ -1,8 +1,7 @@
 min_version = "2026.8.3"
 
 [vars]
-# Use a separate user cache for each project, even without direnv.
-project_tool_cache = "${XDG_CACHE_HOME:-${HOME}/.cache}/mise-projects/{{ config_root | hash }}/tools"
+project_tool_cache = "{{ config_root }}/.mise/cache"
 
 [env]
 GOCACHE = "{{ vars.project_tool_cache }}/go-build"

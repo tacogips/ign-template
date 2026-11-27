@@ -56,4 +56,5 @@
 ## tmps
 **/tmp
 
+/.mise/
 mise.local.toml
