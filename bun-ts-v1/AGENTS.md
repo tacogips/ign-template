@@ -300,6 +300,7 @@ When implementing from a plan:
 - Create meaningful commit messages
 - Keep commits focused and atomic
 - Follow conventional commit format when appropriate
+- **Worktree & build artifact cleanup**: When developing in `git worktree` checkouts, immediately after merging a worktree branch delete its build/dependency directories (`node_modules/`, `dist/`, `build/`) and remove the worktree (`git worktree remove <worktree> && rm -rf <worktree>`).
 
 ## Implementation Progress Tracking
 

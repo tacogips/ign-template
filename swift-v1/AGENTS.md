@@ -111,3 +111,7 @@ Keep commits focused and describe:
 ## Design Documentation
 
 Place design documents under `design-docs/`, implementation plans under `impl-plans/`, and user decisions/questions under `design-docs/user-qa/`.
+
+## Worktree & Build Artifact Cleanup
+
+- **Worktree & build artifact cleanup**: When developing in `git worktree` checkouts, immediately after merging a worktree branch delete its Swift/Xcode build directories (`.build/`, `DerivedData/`, `build/`) and remove the worktree (`git worktree remove <worktree> && rm -rf <worktree>`).

@@ -133,3 +133,7 @@ Do NOT add tool attribution or co-authorship information to commit messages. All
 ## Notes
 
 - Run secret-dependent commands through `kinko exec`; never commit secret values.
+
+## Worktree & Build Artifact Cleanup
+
+- **Worktree & build artifact cleanup**: When developing in `git worktree` checkouts, share `SCCACHE_DIR` and `CARGO_HOME` across worktrees, and immediately after merging a worktree branch delete its build directories (`src-tauri/target/`, `target/`, `node_modules/`, `dist/`) and remove the worktree (`git worktree remove <worktree> && rm -rf <worktree>`).

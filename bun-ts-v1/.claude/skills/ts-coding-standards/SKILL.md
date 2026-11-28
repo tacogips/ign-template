@@ -101,3 +101,7 @@ This project uses maximum TypeScript strictness. Ensure your code compiles with:
 - [TypeScript Advanced Patterns 2025](https://dev.to/frontendtoolstech/typescript-advanced-patterns-writing-cleaner-safer-code-in-2025-4gbn)
 - [The Strictest TypeScript Config](https://whatislove.dev/articles/the-strictest-typescript-config/)
 - [neverthrow - Type-Safe Errors](https://github.com/supermacro/neverthrow)
+
+## Worktree & Build Cache Hygiene
+
+- **Mandatory post-merge cleanup**: Immediately after merging a `git worktree` branch, delete the worktree's generated build and dependency directories (`node_modules/`, `dist/`, `build/`) and remove the worktree (`git worktree remove <worktree> && rm -rf <worktree>`). Never leave stale worktrees or per-worktree build artifacts on disk.

@@ -120,3 +120,7 @@ Use these specialized skills when relevant:
 - Use browser automation only when it improves reproducibility
 - Preserve unresolved questions instead of hiding them
 - When writing or reviewing code, follow `.claude/skills/coding-policy/SKILL.md` (Codex: `.codex/skills/coding-policy/SKILL.md`); any touched source, script, or test file at **1000+ lines** must be split unless the user explicitly excludes that work.
+
+## Worktree & Build Artifact Cleanup
+
+- **Worktree & build artifact cleanup**: When developing in `git worktree` checkouts, share language/tool build caches across worktrees where supported, and immediately after merging a worktree branch delete its build/target directories and remove the worktree (`git worktree remove <worktree> && rm -rf <worktree>`).

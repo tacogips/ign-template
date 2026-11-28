@@ -444,6 +444,7 @@ The subagent returns a structured response including:
 - Create meaningful commit messages
 - Keep commits focused and atomic
 - Follow conventional commit format when appropriate
+- **Worktree & build artifact cleanup**: When developing in `git worktree` checkouts, share language/tool build caches across worktrees where supported, and immediately after merging a worktree branch delete its build/target directories and remove the worktree (`git worktree remove <worktree> && rm -rf <worktree>`).
 
 ## Implementation Progress Tracking
 

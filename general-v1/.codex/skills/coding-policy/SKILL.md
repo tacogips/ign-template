@@ -19,3 +19,8 @@ This skill defines general source-code maintainability rules for this workspace.
 - Keep files focused on one responsibility.
 - Avoid using one catch-all utilities file as a dumping ground.
 - Prefer explicit names that reveal the purpose of the extracted module.
+
+## Worktree & Build Cache Hygiene
+
+- **Shared build caches**: When using `git worktree` for parallel tasks or branches, share tool/compiler caches from the main repository cache where supported.
+- **Mandatory post-merge cleanup**: Immediately after merging a worktree branch, delete its build/target directories and remove the worktree (`git worktree remove <worktree> && rm -rf <worktree>`). Never leave stale worktrees or per-worktree build artifacts on disk.

@@ -115,3 +115,8 @@ Consider adding:
 - [Go Code Review Comments](https://github.com/golang/go/wiki/CodeReviewComments)
 - [Standard Go Project Layout](https://github.com/golang-standards/project-layout)
 - [Uber Go Style Guide](https://github.com/uber-go/guide/blob/master/style.md)
+
+## Worktree & Build Cache Hygiene
+
+- **Shared build caches**: When using `git worktree` for parallel tasks or branches, share `GOMODCACHE` and `GOCACHE` across worktrees so modules and compiled packages are reused.
+- **Mandatory post-merge cleanup**: Immediately after merging a worktree branch, delete its build output directories (`bin/`, `dist/`, `build/`) and remove the worktree (`git worktree remove <worktree> && rm -rf <worktree>`). Never leave stale worktrees or per-worktree build artifacts on disk.

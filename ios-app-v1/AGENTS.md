@@ -88,3 +88,7 @@ distribution artifacts unless the project scope explicitly changes.
 
 The supported distribution path is iOS App Store/TestFlight export through the
 iOS archive/export tasks.
+
+## Worktree & Build Artifact Cleanup
+
+- **Worktree & build artifact cleanup**: When developing in `git worktree` checkouts, immediately after merging a worktree branch delete its build directories (`.build/`, `DerivedData/`, `build/`) and remove the worktree (`git worktree remove <worktree> && rm -rf <worktree>`).

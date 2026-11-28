@@ -125,3 +125,7 @@ Use these specialized skills when relevant:
 - Add tests for behavior changes
 - Use `ruff format` and `ruff check` before finishing changes
 - Use `ty check` for static type checking before finishing Python changes
+
+## Worktree & Build Artifact Cleanup
+
+- **Worktree & build artifact cleanup**: When developing in `git worktree` checkouts, immediately after merging a worktree branch delete its virtual environments and build directories (`.venv/`, `dist/`, `build/`, `.pytest_cache/`) and remove the worktree (`git worktree remove <worktree> && rm -rf <worktree>`).

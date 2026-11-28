@@ -80,3 +80,7 @@ mise run build
 
 In final responses, report exact lint/build/test commands run and any commands
 that could not run.
+
+## Worktree & Build Cache Hygiene
+
+- **Mandatory post-merge cleanup**: Immediately after merging a `git worktree` branch, delete its Swift/Xcode build directories (`.build/`, `DerivedData/`, `build/`) and remove the worktree (`git worktree remove <worktree> && rm -rf <worktree>`). Never leave stale worktrees or per-worktree `.build/` artifacts on disk.

@@ -72,3 +72,7 @@ uv run pytest
 - Sync dependencies with `uv sync --dev`
 - Run the package with `uv run python -m @ign-var:PACKAGE_NAME@`
 - Build distributions with `uv build`
+
+## Worktree & Build Cache Hygiene
+
+- **Mandatory post-merge cleanup**: Immediately after merging a `git worktree` branch, delete its virtual environments and generated artifacts (`.venv/`, `dist/`, `build/`, `.pytest_cache/`) and remove the worktree (`git worktree remove <worktree> && rm -rf <worktree>`). Never leave stale worktrees or per-worktree environments on disk.
