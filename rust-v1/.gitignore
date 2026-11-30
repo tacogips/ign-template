@@ -53,3 +53,6 @@ tarpaulin-report.html
 
 /.mise/
 mise.local.toml
+
+# Charon LLBC intermediates
+*.llbc
