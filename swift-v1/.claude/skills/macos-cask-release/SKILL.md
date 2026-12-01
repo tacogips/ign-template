@@ -78,6 +78,12 @@ spctl --assess --type open --context context:primary-signature --verbose=4 "dist
 spctl --assess --type open --context context:primary-signature --verbose=4 "dist/homebrew-cask/@ign-var:HOMEBREW_CASK_TOKEN={current_dir}@-${version}-darwin-x64.dmg"
 ```
 
+## Inner `.app` Bundle Stapling and Gatekeeper Notes
+
+- **If the DMG packages a `.app` bundle**: Notarize and staple the `.app` bundle directly (`ditto -c -k --keepParent` -> `notarytool submit --wait` -> `stapler staple <App>.app`) **before** creating, signing, notarizing, and stapling the `.dmg`. Homebrew Cask copies the `.app` out of the `.dmg` and discards the `.dmg`; an unstapled `.app` can be rejected on other Macs as `Unnotarized Developer ID`. Validate the mounted inner `.app` with `stapler validate`, `spctl --assess --type execute --verbose=4`, and `syspolicy_check distribution`.
+- **Standalone macOS Formula binaries**: When distributing macOS Mach-O binaries via a Homebrew Formula `.tar.gz`, sign them with Developer ID (`--options runtime --timestamp`) and notarize a temporary zip via `notarytool submit --wait` before archiving, otherwise macOS Gatekeeper flags them on other Macs.
+- **Cached Gatekeeper rejection (`syspolicyd`)**: If a Mac previously attempted to launch an unstapled or unnotarized build, `syspolicyd` may reuse that cached rejection on an in-place upgrade. Replacing the installed `.app` with a fresh copy from the notarized `.dmg` (or `brew uninstall --cask` followed by a fresh install) clears the cached verdict.
+
 ## Tagged Release
 
 For a pushed `v<version>` tag:

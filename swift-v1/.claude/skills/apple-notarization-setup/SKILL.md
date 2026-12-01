@@ -93,4 +93,9 @@ spctl --assess --type open --context context:primary-signature --verbose=4 "dist
 
 Setup is complete when the secrets are present, the matching Developer ID
 Application identity exists, both DMGs build successfully, and stapler plus
-Gatekeeper validation pass for both DMGs.
+Gatekeeper validation pass for both DMGs. If a DMG contains a `.app` bundle,
+notarize and staple the inner `.app` before DMG creation and verify the mounted
+`.app` with `stapler validate`, `spctl --assess --type execute --verbose=4`,
+and `syspolicy_check distribution`. Standalone macOS Formula binaries should
+also be signed with Developer ID (`--options runtime --timestamp`) and notarized
+via `notarytool` before archiving.
