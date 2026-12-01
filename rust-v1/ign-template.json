@@ -28,7 +28,7 @@
     "EDITION": {
       "type": "int",
       "description": "Variable EDITION",
-      "default": 2021
+      "default": 2024
     },
     "HAS_AUTHOR": {
       "type": "bool",

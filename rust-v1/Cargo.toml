@@ -1,7 +1,7 @@
 [package]
 name = "@ign-var:PROJECT_NAME={current_dir}@"
 version = "@ign-var:VERSION=0.1.0@"
-edition = "@ign-var:EDITION=2021@"
+edition = "@ign-var:EDITION=2024@"
 description = "@ign-var:DESCRIPTION=A Rust project@"
 @ign-if:HAS_AUTHOR@
 authors = ["@ign-var:AUTHOR_NAME=@ <@ign-var:AUTHOR_EMAIL=@>"]

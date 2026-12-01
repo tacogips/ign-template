@@ -71,7 +71,7 @@ Read the following files in order:
 6. `.claude/skills/rust-coding-standards/security.md` - Credential protection, path sanitization
 
 These guidelines contain:
-- Modern Rust patterns (2021 edition)
+- Modern Rust patterns (2024 edition)
 - Type safety with newtype and type state patterns
 - Error handling with thiserror and anyhow
 - Project layout conventions

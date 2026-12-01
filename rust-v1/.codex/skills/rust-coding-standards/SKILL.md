@@ -86,7 +86,7 @@ Common Clippy lints enabled:
 If present, `rustfmt.toml` defines formatting rules:
 
 ```toml
-edition = "2021"
+edition = "2024"
 max_width = 100
 use_small_heuristics = "Max"
 ```
