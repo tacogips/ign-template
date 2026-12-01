@@ -10,7 +10,7 @@ project_tool_cache = '''
 {%- endif -%}
 '''
 
-# Linked Git worktrees share Rust caches with the primary checkout.
+# Linked Git worktrees share the sccache cache with the primary checkout.
 rust_cache = '''
 {%- if [config_root, ".git"] | join_path is file and not ([config_root, "ign-template.json"] | join_path is exists) -%}
 {%- set primary = exec(command="git -C " ~ (config_root | quote) ~ " worktree list --porcelain") | split(pat="\n") | first | regex_replace(pattern="^worktree ", rep="") | trim -%}
@@ -21,8 +21,12 @@ rust_cache = '''
 '''
 
 [env]
+# CARGO_HOME is intentionally not overridden: mise records each installed Rust
+# toolchain as one machine-wide symlink to $CARGO_HOME/bin, so per-project
+# CARGO_HOME values make projects repoint it at each other and break concurrent
+# builds. The default ~/.cargo registry is shared by every project and worktree.
 # Resolve relative overrides from the project root and preserve absolute overrides.
-CARGO_HOME = '{{ [config_root, env.CARGO_HOME | default(value=vars.rust_cache ~ "/cargo", boolean=true)] | join_path }}'
+CARGO_BUILD_BUILD_DIR = '{{ env.CARGO_BUILD_BUILD_DIR | default(value=env.HOME ~ "/builds/rust-targets/{workspace-path-hash}", boolean=true) }}'
 PRE_COMMIT_HOME = "{{ vars.project_tool_cache }}/pre-commit"
 SCCACHE_DIR = '{{ [config_root, env.SCCACHE_DIR | default(value=vars.rust_cache ~ "/sccache", boolean=true)] | join_path }}'
 RUSTC_WRAPPER = "sccache"

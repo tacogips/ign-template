@@ -14,6 +14,7 @@ project_tool_cache = '''
 BUN_INSTALL_CACHE_DIR = "{{ vars.project_tool_cache }}/bun"
 # Set CARGO_HOME explicitly to reuse registry configuration and credentials.
 CARGO_HOME = "${CARGO_HOME:-{{ vars.project_tool_cache }}/cargo}"
+CARGO_BUILD_BUILD_DIR = '{{ env.CARGO_BUILD_BUILD_DIR | default(value=env.HOME ~ "/builds/rust-targets/{workspace-path-hash}", boolean=true) }}'
 PRE_COMMIT_HOME = "{{ vars.project_tool_cache }}/pre-commit"
 
 [[hooks.enter]]
