@@ -71,6 +71,10 @@ linux-x64 = { asset_pattern = "lean-*-linux.tar.zst" }
 linux-arm64 = { asset_pattern = "lean-*-linux_aarch64.tar.zst" }
 windows-x64 = { asset_pattern = "lean-*-windows.tar.zst" }
 
+[tasks."riela:status"]
+description = "Report one status line per Riela run directory"
+run = "python3 scripts/riela-status.py"
+
 [tasks."verify:lean"]
 description = "Check a Lean 4 proof (defaults to verification/Smoke.lean)"
 usage = 'arg "[file]" help="Lean proof file" default="verification/Smoke.lean"'
