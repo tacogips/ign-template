@@ -25,6 +25,9 @@ rust_cache = '''
 # toolchain as one machine-wide symlink to $CARGO_HOME/bin, so per-project
 # CARGO_HOME values make projects repoint it at each other and break concurrent
 # builds. The default ~/.cargo registry is shared by every project and worktree.
+# It is pinned explicitly so a stale per-project CARGO_HOME inherited from an
+# older shell or agent process cannot repoint the shared toolchain symlink.
+CARGO_HOME = "{{ env.HOME }}/.cargo"
 # Resolve relative overrides from the project root and preserve absolute overrides.
 CARGO_BUILD_BUILD_DIR = '{{ env.CARGO_BUILD_BUILD_DIR | default(value=env.HOME ~ "/builds/rust-targets/{workspace-path-hash}", boolean=true) }}'
 PRE_COMMIT_HOME = "{{ vars.project_tool_cache }}/pre-commit"
