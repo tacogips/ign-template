@@ -299,6 +299,16 @@ When implementing from a plan:
 - Use `mise run` for build automation
 - Define tasks in `mise.toml` (to be created as needed)
 
+## Temporary Verification Output
+
+- When verification needs an isolated `CARGO_TARGET_DIR`, create a unique
+  directory with `mktemp -d` under `${TMPDIR:-/tmp}` and put disposable outputs
+  beneath it. Each parallel worker owns its directory.
+- Register cleanup at creation. After the final check, wait for processes using
+  the directory to exit, save required verification evidence, and remove that
+  exact directory on success, failure, or cancellation. Preserve pre-existing
+  directories, shared caches, and other workers' outputs.
+
 ## Git Workflow
 - Create meaningful commit messages
 - Keep commits focused and atomic

@@ -86,6 +86,16 @@ mise run build
 mise run lint
 ```
 
+## Temporary Verification Output
+
+- When verification needs an isolated `CARGO_TARGET_DIR`, create a unique
+  directory with `mktemp -d` under `${TMPDIR:-/tmp}` and put disposable outputs
+  beneath it. Each parallel worker owns its directory.
+- Register cleanup at creation. After the final check, wait for processes using
+  the directory to exit, save required verification evidence, and remove that
+  exact directory on success, failure, or cancellation. Preserve pre-existing
+  directories, shared caches, and other workers' outputs.
+
 ## Git Email Privacy Gate
 
 Before any commit, annotated tag, or push (including a release script that runs
