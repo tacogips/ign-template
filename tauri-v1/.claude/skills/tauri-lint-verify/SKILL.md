@@ -30,5 +30,5 @@ bash scripts/lint-rust.sh
 
 ## Worktree & Build Cache Hygiene
 
-- **Shared build caches**: When using `git worktree` for parallel tasks or branches, share `SCCACHE_DIR` and `CARGO_HOME` from the main repository cache so Rust dependencies are reused via `sccache`.
+- **Shared build caches**: When using `git worktree` for parallel tasks or branches, share `SCCACHE_DIR` from the main repository cache so Rust dependencies are reused via `sccache`. Keep the default `~/.cargo` as `CARGO_HOME`; never override it per project, since mise links the Rust toolchain through it machine-wide.
 - **Mandatory post-merge cleanup**: Immediately after merging a worktree branch, delete its Rust and frontend build directories (`src-tauri/target/`, `target/`, `node_modules/`, `dist/`) and remove the worktree (`git worktree remove <worktree> && rm -rf <worktree>`). Never leave stale worktrees or per-worktree `target/` directories on disk.

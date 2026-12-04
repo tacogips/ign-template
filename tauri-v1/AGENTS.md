@@ -146,4 +146,4 @@ Do NOT add tool attribution or co-authorship information to commit messages. All
 
 ## Worktree & Build Artifact Cleanup
 
-- **Worktree & build artifact cleanup**: When developing in `git worktree` checkouts, share `SCCACHE_DIR` and `CARGO_HOME` across worktrees, and immediately after merging a worktree branch delete its build directories (`src-tauri/target/`, `target/`, `node_modules/`, `dist/`) and remove the worktree (`git worktree remove <worktree> && rm -rf <worktree>`).
+- **Worktree & build artifact cleanup**: When developing in `git worktree` checkouts, share `SCCACHE_DIR` across worktrees (keep the default `~/.cargo` as `CARGO_HOME`; never override it per project), and immediately after merging a worktree branch delete its build directories (`src-tauri/target/`, `target/`, `node_modules/`, `dist/`) and remove the worktree (`git worktree remove <worktree> && rm -rf <worktree>`).
