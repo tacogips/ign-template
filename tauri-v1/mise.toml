@@ -19,7 +19,6 @@ BUN_INSTALL_CACHE_DIR = "{{ vars.project_tool_cache }}/bun"
 # It is pinned explicitly so a stale per-project CARGO_HOME inherited from an
 # older shell or agent process cannot repoint the shared toolchain symlink.
 CARGO_HOME = "{{ env.HOME }}/.cargo"
-CARGO_BUILD_BUILD_DIR = '{{ env.CARGO_BUILD_BUILD_DIR | default(value=env.HOME ~ "/.builds/rust-targets/{workspace-path-hash}", boolean=true) }}'
 PRE_COMMIT_HOME = "{{ vars.project_tool_cache }}/pre-commit"
 
 [[hooks.enter]]
