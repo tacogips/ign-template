@@ -1,80 +1,33 @@
-# <Feature Name> Implementation Plan
+# <Feature> Implementation Plan
 
-**Status**: Planning | Ready | In Progress | Completed
-**Design Reference**: design-docs/<file>.md#<section>
-**Created**: YYYY-MM-DD
-**Last Updated**: YYYY-MM-DD
+**Status** Planning | Ready | In Progress | Completed
+**Design reference** [Section](../../design-docs/specs/architecture.md#section)
+**Created** YYYY-MM-DD
+**Last updated** YYYY-MM-DD
 
----
+## Scope
 
-## Design Document Reference
+Describe the behavior, boundaries and exclusions. Link related plans where needed.
 
-**Source**: design-docs/<file>.md
+## Tasks
 
-### Summary
-Brief description of the feature being implemented.
+| Task | Deliverable and path | Depends on | Parallelizable | Status |
+|------|----------------------|------------|----------------|--------|
+| TASK-001 | <contract and file> | None | Yes | Planning |
 
-### Scope
-**Included**: What is being implemented
-**Excluded**: What is NOT part of this implementation
+### TASK-001
 
----
+Specify the interface, constraints and compatibility requirements.
 
-## Modules
+- [ ] <Observable outcome>
+- [ ] <Relevant edge case>
 
-### 1. <Module Category>
+## Completion criteria
 
-#### src/path/to/file.rs
+- [ ] Task criteria met and required verification recorded.
 
-**Status**: NOT_STARTED
+## Progress log
 
-```rust
-pub trait Example: Send + Sync {
-    fn method(&self, param: &str) -> Result<()>;
-}
+### YYYY-MM-DD
 
-#[derive(Debug, Clone)]
-pub struct ExampleImpl {
-    // fields
-}
-```
-
-**Checklist**:
-- [ ] Define Example trait
-- [ ] Implement ExampleImpl struct
-- [ ] Unit tests
-
----
-
-## Module Status
-
-| Module | File Path | Status | Tests |
-|--------|-----------|--------|-------|
-| Example trait | `src/path/to/file.rs` | NOT_STARTED | - |
-
-## Dependencies
-
-| Feature | Depends On | Status |
-|---------|------------|--------|
-| This feature | Foundation layer | Available |
-
-## Completion Criteria
-
-- [ ] All modules implemented
-- [ ] All tests passing
-- [ ] cargo build passes
-- [ ] cargo clippy passes
-
-## Progress Log
-
-### Session: YYYY-MM-DD HH:MM
-**Tasks Completed**: None yet
-**Tasks In Progress**: Starting implementation
-**Blockers**: None
-**Notes**: Initial session
-
-## Related Plans
-
-- **Previous**: (if split from larger plan)
-- **Next**: (if continued in another plan)
-- **Depends On**: (other plan files this depends on)
+Record work completed, evidence, decisions, blockers and remaining work.

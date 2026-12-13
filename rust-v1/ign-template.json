@@ -53,7 +53,7 @@
     "RUST_VERSION": {
       "type": "string",
       "description": "Variable RUST_VERSION",
-      "default": "1.100.0"
+      "default": "1.100.1"
     },
     "VERSION": {
       "type": "string",
@@ -69,5 +69,5 @@
     ],
     "include_dotfiles": true
   },
-  "hash": "912968bd940eb4358b479deb31235e48da9f2155937af0a30c0c8d7382c0dceb"
+  "hash": "9190037134a500c29baa8bf512b74ab2d2e67b44b98cfe0ecc1d4dfb34f33312"
 }
