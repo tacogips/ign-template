@@ -104,7 +104,7 @@ run = "bun run format:check"
 
 [tasks.lint]
 description = "Run all lints"
-run = "bun run lint:biome && mise run fmt-check && mise run typecheck"
+run = "bun run lint"
 
 [tasks.clean]
 description = "Clean build artifacts"

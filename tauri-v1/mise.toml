@@ -84,11 +84,19 @@ run = "CARGO_TERM_QUIET=true bun run tauri build"
 
 [tasks.test]
 description = "Run frontend and backend tests"
-run = "bun run typecheck && CARGO_TERM_QUIET=true cargo test --manifest-path src-tauri/Cargo.toml"
+run = "bun run typecheck && mise run test-rust"
+
+[tasks.test-rust]
+description = "Run cargo test for the Tauri backend"
+run = "CARGO_TERM_QUIET=true cargo test --manifest-path src-tauri/Cargo.toml"
 
 [tasks.check]
 description = "Run frontend typecheck and backend cargo check"
-run = "bun run typecheck && CARGO_TERM_QUIET=true cargo check --manifest-path src-tauri/Cargo.toml"
+run = "bun run typecheck && mise run check-rust"
+
+[tasks.check-rust]
+description = "Run cargo check for the Tauri backend"
+run = "CARGO_TERM_QUIET=true cargo check --manifest-path src-tauri/Cargo.toml"
 
 [tasks.clippy]
 description = "Run clippy for the Tauri backend"
@@ -116,7 +124,7 @@ run = "mise run lint-ts && mise run fmt-check && mise run lint-rust"
 
 [tasks.verify]
 description = "Run the full local verification suite"
-run = "mise run check && mise run lint && mise run test"
+run = "mise run lint && mise run check-rust && mise run test-rust"
 
 [tasks.clean]
 description = "Clean build artifacts"

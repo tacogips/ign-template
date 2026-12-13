@@ -161,10 +161,7 @@ Sequential replacements (shared dependencies):
 
 ### Phase 4: Verify
 
-1. Run type checking
-2. Run all tests
-3. Review changes
-4. Verify no regressions
+Verify the integrated replacement against the original behavior. Include affected callers and reuse passing checks on the same inputs.
 
 ## Difficulty Assessment
 

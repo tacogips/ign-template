@@ -182,7 +182,7 @@ If `--execute` flag is present:
 
 1. Run `/test-refactor --execute` to perform refactoring
 2. Or manually address findings in priority order
-3. Run `bun test` after each change to verify
+3. Use the final Vitest run to verify the integrated change
 ```
 
 ### Execute Output

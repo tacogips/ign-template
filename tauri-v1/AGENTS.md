@@ -1,90 +1,16 @@
 # AGENTS.md
 
-This file provides guidance to the coding agent when working with code in this repository.
+## Language
 
-## Rule of the Responses
-
-You (the LLM model) must always begin your first response in a conversation with "I will continue thinking and providing output in English."
-
-You (the LLM model) must always think and provide output in English, regardless of the language used in the user's input.
-
-You (the LLM model) must acknowledge that you have read AGENTS.md and will comply with its contents in your first response.
-
-You (the LLM model) must declare that cargo commands will be executed quietly by using the CARGO_TERM_QUIET=true environment variable.
-
-You (the LLM model) must NOT use emojis in any output, as they may be garbled or corrupted in certain environments.
-
-You (the LLM model) must include a paraphrase or summary of the user's instruction/request in your first response of a session, to confirm understanding of what was asked.
-
-## Role and Responsibility
-
-You are a professional system architect. Continuously perform system design, implementation, and test execution according to user instructions. Question unclear or risky instructions before execution when appropriate.
+Always think and respond in English, regardless of the user's language. Do not use emojis.
 
 ## Project Overview
 
 This is @ign-var:PROJECT_NAME@ - a Tauri desktop application with a Bun, Vite, and TypeScript frontend and a Rust backend.
 
-## Development Environment
-
-- **Frontend**: TypeScript, Vite, Bun
-- **Desktop Runtime**: Tauri 2
-- **Backend**: Rust
-- **Build Tool**: Cargo and Bun, with mise as the task runner
-- **Environment Manager**: mise
-- **Tool Setup**: Run `mise install`
-- **Rust Toolchain**: Managed by mise
-
-## Project Structure
-
-```text
-.
-├── mise.toml
-├── package.json
-├── Cargo.toml
-├── index.html
-├── src/
-│   ├── main.ts
-│   ├── style.css
-│   └── vite-env.d.ts
-└── src-tauri/
-    ├── Cargo.toml
-    ├── build.rs
-    ├── capabilities/default.json
-    ├── src/lib.rs
-    ├── src/main.rs
-    └── tauri.conf.json
-```
-
-## Development Tools Available
-
-- `bun` - JavaScript/TypeScript runtime and package manager
-- `tsc` - TypeScript compiler
-- `cargo` - Rust build tool and package manager
-- `rustc` - Rust compiler
-- `rust-analyzer` - Rust language server
-- `clippy` - Rust linter
-- `rustfmt` - Rust formatter
-- `biome` - Frontend code formatter and linter
-- `mise` - Tool manager and task runner
-- `gitleaks` - Secret scanning
-
 ## Coding Standards
 
-- Keep frontend code strictly typed and run `bun run typecheck` after TypeScript changes.
-- Keep Rust code idiomatic and run cargo commands with `CARGO_TERM_QUIET=true`.
-- Run `cargo fmt --manifest-path src-tauri/Cargo.toml` after Rust changes.
-- Prefer small focused modules and avoid copying product-specific code into the scaffold without a clear requirement.
-
-## Common Commands
-
-```bash
-mise run install
-mise run dev
-mise run check
-mise run test
-mise run build
-mise run lint
-```
+Keep frontend types strict. Use `CARGO_TERM_QUIET=true` for Cargo. Follow `tauri-lint-verify` once on the integrated changes. Use `mise run verify` for cross-stack changes, without repeating its component tasks.
 
 ## Temporary Verification Output
 
@@ -136,13 +62,11 @@ test addresses are not prohibited solely because they are email addresses.
 
 ## Git Commit Policy
 
-When a user asks to commit changes, automatically proceed with staging and committing the changes without requiring user confirmation.
-
-Do NOT add tool attribution or co-authorship information to commit messages. All commits should appear to be made solely by the user.
+When asked to commit, stage the requested changes and commit without reconfirming. Show the staged diff stats, message and result. Keep commits focused and omit tool attribution and co-author trailers.
 
 ## Notes
 
-- Run secret-dependent commands through `kinko exec`; never commit secret values.
+Run secret-dependent commands through `kinko exec`. Never commit secret values.
 
 ## Worktree & Build Artifact Cleanup
 

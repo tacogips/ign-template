@@ -1,79 +1,32 @@
-# <Feature Name> Implementation Plan
+# <Feature> implementation plan
 
 **Status**: Planning | Ready | In Progress | Completed
-**Design Reference**: design-docs/<file>.md#<section>
+**Design Reference**: <path and section>
 **Created**: YYYY-MM-DD
 **Last Updated**: YYYY-MM-DD
 
----
+## Scope
 
-## Design Document Reference
+Describe the intended behavior, interfaces and exclusions.
 
-**Source**: design-docs/<file>.md
+## Tasks
 
-### Summary
-Brief description of the feature being implemented.
+### TASK-001: <Deliverable>
 
-### Scope
-**Included**: What is being implemented
-**Excluded**: What is NOT part of this implementation
+**Status**: Not Started
+**Parallelizable**: Yes
+**Dependencies**: None
+**Deliverables**: <file paths and contracts>
 
----
+- [ ] <Observable outcome>
+- [ ] <Edge case>
 
-## Modules
+## Completion criteria
 
-### 1. <Module Category>
+- [ ] Required behavior and verification evidence recorded.
 
-#### internal/path/to/file.go
+## Progress log
 
-**Status**: NOT_STARTED
+### YYYY-MM-DD
 
-```go
-type Example interface {
-    Method(param string) error
-}
-
-type ExampleImpl struct {
-    // fields
-}
-```
-
-**Checklist**:
-- [ ] Define Example interface
-- [ ] Implement ExampleImpl struct
-- [ ] Unit tests
-
----
-
-## Module Status
-
-| Module | File Path | Status | Tests |
-|--------|-----------|--------|-------|
-| Example interface | `internal/path/to/file.go` | NOT_STARTED | - |
-
-## Dependencies
-
-| Feature | Depends On | Status |
-|---------|------------|--------|
-| This feature | Foundation layer | Available |
-
-## Completion Criteria
-
-- [ ] All modules implemented
-- [ ] All tests passing
-- [ ] go build passes
-- [ ] go vet passes
-
-## Progress Log
-
-### Session: YYYY-MM-DD HH:MM
-**Tasks Completed**: None yet
-**Tasks In Progress**: Starting implementation
-**Blockers**: None
-**Notes**: Initial session
-
-## Related Plans
-
-- **Previous**: (if split from larger plan)
-- **Next**: (if continued in another plan)
-- **Depends On**: (other plan files this depends on)
+Record outcomes, decisions, blockers and remaining work.

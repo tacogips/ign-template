@@ -279,7 +279,7 @@ Group findings that must be replaced together:
 
 1. Start with easy, parallelizable replacements
 2. Address high-priority items first
-3. Run full test suite after each group
+3. Verify the integrated replacements once
 4. Consider incremental migration for hard replacements
 ```
 
