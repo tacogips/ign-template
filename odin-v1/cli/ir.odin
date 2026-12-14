@@ -18,6 +18,7 @@ IR_USAGE :: `usage: raven-ir check|dump|obligations|bounds|extract-quint|check-q
   extract-lean PATH    standalone Lean 4 definitions (stdout, or -o FILE)
   check-lean PATH FILE   fail unless FILE is the current Lean extraction of PATH
   lean-vectors PATH -o FILE   Lean #guards with the IR evaluator's results as expectations
+  --native PREFIX --native-import PATH  also emit a native driver and expectations for advanced vectors
   --quint-bound PROC=K   give an explicit loop or recursion bound for Quint
   build-worker [--force]   (re)build .raven/raven-ir if its sources changed
 Every command accepts --fragment=core|advanced (default core). The advanced fragment imports
@@ -189,7 +190,7 @@ ir_check_operands :: proc(cmd: string, args: []string) -> []string {
 			continue
 		}
 		switch arg {
-		case "-o", "--module", "--import", "--seed", "--count", "--quint-bound":
+		case "-o", "--module", "--import", "--seed", "--count", "--quint-bound", "--native", "--native-import":
 			skip = true
 			continue
 		}

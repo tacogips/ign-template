@@ -137,6 +137,7 @@ value_equal :: proc(a, b: Value) -> bool {
         y, ok := b.(Set)
         if !ok || len(x) != len(y) { return false }
         for e in x { if !contains_value(([]Value)(y), e) { return false } }
+        for e in y { if !contains_value(([]Value)(x), e) { return false } }
         return true
     case Map:
         y, ok := b.(Map)

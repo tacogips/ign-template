@@ -68,7 +68,7 @@ test_ir_check_operands :: proc(t: ^testing.T) {
 	got = ir_check_operands("check", {"a", "b", "c.odin"})
 	testing.expect_value(t, len(got), 3)
 
-	got = ir_check_operands("lean-vectors", {"--import", "Mod", "--seed", "3", "--count", "9", "pkg", "-o", "x"})
+	got = ir_check_operands("lean-vectors", {"--import", "Mod", "--seed", "3", "--count", "9", "--native", "native out", "--native-import", "raven:packages/foo", "pkg", "-o", "x"})
 	testing.expect_value(t, len(got), 1)
 }
 

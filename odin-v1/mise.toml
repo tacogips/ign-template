@@ -44,11 +44,16 @@ run = "bin/raven verify"
 depends = ["build:cli"]
 run = [
   "bin/raven verify",
+  "python tests/build_paths.py",
   "python tests/negative.py",
   "bin/raven-ir extract-quint examples/gate_controller -o .raven/gate.qnt",
   "bin/raven-quint check .raven/gate.qnt",
   "bin/raven-ir extract-lean examples/gate_controller -o .raven/Gate.lean",
   "bin/raven-lean olean .raven/Gate.lean",
+  "bin/raven-ir extract-quint --fragment=advanced examples/fixed_arrays -o .raven/grid.qnt",
+  "bin/raven-quint check .raven/grid.qnt",
+  "bin/raven-ir extract-lean --fragment=advanced examples/fixed_arrays -o .raven/Grid.lean",
+  "bin/raven-lean olean .raven/Grid.lean",
 ]
 
 [tasks."test:itf"]
@@ -80,7 +85,16 @@ usage = 'arg "[file]" help="Lean proof file" default="proofs/Verified.lean"'
 run = 'bin/raven-lean prove "$usage_file"'
 
 # Native CLI (cli/): one binary plus raven-ir / raven-lean / raven-quint aliases in ignored bin/.
+[tasks."builds:prepare"]
+description = "Link Raven and Apalache scratch directories to per-checkout storage"
+run = "python cli/build_paths.py"
+
+[tasks."builds:migrate"]
+description = "Move existing local scratch directories to per-checkout storage while idle"
+run = "python cli/build_paths.py --migrate"
+
 [tasks."build:cli"]
+depends = ["builds:prepare"]
 description = "Build bin/raven and its alias links from cli/ (clean-checkout bootstrap)"
 sources = ["cli/*.odin"]
 outputs = ["bin/raven", "bin/raven-ir", "bin/raven-lean", "bin/raven-quint"]

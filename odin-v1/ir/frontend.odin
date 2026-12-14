@@ -22,6 +22,9 @@ import "core:strings"
 Options :: struct {
     // Overflow mode of procedures without @(raven_checked) / @(raven_wrap).
     default_mode: Overflow_Mode,
+    // .Core (default) is the stage 6-9 fragment; .Advanced adds arrays, slices,
+    // annotated loops and `import "raven:spec"`.
+    fragment:     Fragment,
 }
 
 Source_File :: struct {
@@ -36,6 +39,8 @@ Entry_Kind :: enum u8 {
     Alias,
     Const,
     Proc,
+    Generic_Struct, // stage 12: `S :: struct($T: typeid, $N: u32) {...}`, only instantiated, never lowered itself
+    Generic_Proc, // stage 12: a procedure with `$` parameters
 }
 
 Resolve_State :: enum u8 {
@@ -55,6 +60,12 @@ Entry :: struct {
     cvalue:     i128,
     proc_index: int,
     checked:    Maybe(bool), // proc attribute: true raven_checked, false raven_wrap
+    // stage 12
+    gparams:    []Gparam, // Generic_Struct / Generic_Proc: compile-time parameters in declaration order
+    poly_names: []string, // Generic_Proc: every `$` name, in order of first appearance
+    inst_count: int, // Generic_*: distinct instances created
+    subst:      ^Subst, // instance entries: the substitution their signature and body are lowered under
+    inst:       ^Inst, // instance entries
 }
 
 Fn :: struct {
@@ -63,6 +74,11 @@ Fn :: struct {
     state_name: string,
     mode:       Overflow_Mode,
     tmp_count:  int,
+    // enclosing breakable statements, innermost last: true for a loop, false for a switch
+    breakables: [dynamic]bool,
+    // stage 13: locals that stand for a pointer (a `^T` parameter or a scoped borrow `p := &place`): the local
+    // holds the pointee; the pointer itself may only be dereferenced (`p^`, `p.f`, `p[i]`) or reborrowed
+    ptrs:       map[int]bool,
 }
 
 STATE_SLOT :: -1
@@ -74,6 +90,17 @@ Ctx :: struct {
     interned:  map[string]string,
     fn:        ^Fn,
     const_ctx: bool,
+    advanced:  bool, // Options.fragment == .Advanced
+    spec_name: string, // local name of `import "raven:spec"`, "" when not imported
+    // stage 12 (monomorphization, see mono.odin)
+    subst:       ^Subst, // active substitution while an instance is lowered
+    cur_inst:    ^Inst, // instance being lowered (diagnostic notes, nesting depth)
+    struct_chain: [dynamic]^Inst, // struct instances being lowered, innermost last
+    insts:       map[string]^Inst, // by mangled name
+    struct_insts: map[string]^Inst, // concrete struct name -> instance
+    pending:     [dynamic]^Entry, // proc instances whose body is not lowered yet
+    call_cache:  map[Call_Key]Call_Inst,
+    suppressed:  int, // calls dropped after an error reported elsewhere (keeps E_MISSING_RETURN from piling on)
 }
 
 Parse_Sink :: struct {
@@ -144,6 +171,7 @@ load_files :: proc(inputs: []Source_File, opts: Options, backing: mem.Allocator)
     m := new(Module, backing)
     m.backing = backing
     m.default_mode = opts.default_mode
+    m.fragment = opts.fragment
     mem.dynamic_arena_init(&m.arena, backing, backing)
     m.alloc = mem.dynamic_arena_allocator(&m.arena)
 
@@ -155,8 +183,12 @@ load_files :: proc(inputs: []Source_File, opts: Options, backing: mem.Allocator)
     context.allocator = m.alloc
     c := new(Ctx)
     c.m = m
+    c.advanced = opts.fragment == .Advanced
     c.by_name = make(map[string]^Entry)
     c.interned = make(map[string]string)
+    c.insts = make(map[string]^Inst)
+    c.struct_insts = make(map[string]^Inst)
+    c.call_cache = make(map[Call_Key]Call_Inst)
 
     parsed: [dynamic]^ast.File
     parse_errors := 0
@@ -311,6 +343,10 @@ intern :: proc(c: ^Ctx, s: string) -> string {
 
 diag :: proc(c: ^Ctx, code: Diag_Code, span: Source_Span, format: string, args: ..any) {
     text := fmt.aprintf(format, ..args, allocator = c.m.alloc)
+    if c.cur_inst != nil {
+        text = fmt.aprintf("%s [in instantiation of '%s' at %s:%d:%d]", text, c.cur_inst.display, c.cur_inst.site.file,
+            c.cur_inst.site.start_line, c.cur_inst.site.start_col, allocator = c.m.alloc)
+    }
     append(&c.m.diags, Diagnostic{code, span, text})
 }
 
@@ -362,6 +398,13 @@ lower_files :: proc(c: ^Ctx, files: []^ast.File) {
     for f in files {
         collect_decls(c, f)
     }
+    if c.advanced {
+        // Procedure and struct instances are appended while other bodies are being lowered; code holds pointers
+        // into these arrays, so their storage must never move (instantiate_* fails closed at the capacity).
+        reserve(&c.m.procs, len(c.entries) + MAX_MONO_INSTANCES)
+        reserve(&c.m.structs, len(c.entries) + MAX_MONO_INSTANCES)
+        validate_generics(c)
+    }
     // types and constants first, in source order (dependencies resolve first)
     for e in c.entries {
         if e.kind != .Proc {
@@ -379,7 +422,20 @@ lower_files :: proc(c: ^Ctx, files: []^ast.File) {
             lower_proc_body(c, e)
         }
     }
-    if len(m.diags) == 0 {
+    if c.advanced {
+        drain_instances(c)
+        check_uninstantiated(c)
+        check_recursion_advanced(c)
+        if len(m.diags) == 0 {
+            classify_borrow_slices(c) // before the fixed point: `f(&xs[i])` writes through xs
+            classify_slice_mutation(c)
+            finalize_param_modes(c)
+            check_borrows(c)
+        }
+        if len(m.diags) == 0 {
+            analyze_loops(c)
+        }
+    } else if len(m.diags) == 0 {
         check_recursion(c)
     }
     if len(m.diags) == 0 {
@@ -395,7 +451,7 @@ collect_decls :: proc(c: ^Ctx, f: ^ast.File) {
         case ^ast.Value_Decl:
             collect_value_decl(c, n)
         case ^ast.Import_Decl:
-            diag_node(c, .E_IMPORT, n, "imports are not part of the verified fragment (no IO, OS or FFI)")
+            collect_import(c, n)
         case ^ast.Foreign_Import_Decl:
             diag_node(c, .E_FOREIGN, n, "foreign imports are not part of the verified fragment")
         case ^ast.Foreign_Block_Decl:
@@ -408,6 +464,26 @@ collect_decls :: proc(c: ^Ctx, f: ^ast.File) {
             diag_node(c, .E_UNSUPPORTED_SYNTAX, d, "unsupported top-level statement")
         }
     }
+}
+
+// The only import of the advanced fragment is the zero-effect annotation
+// package `import "raven:spec"` (no alias, no `using`, no attributes).
+collect_import :: proc(c: ^Ctx, n: ^ast.Import_Decl) {
+    path := strings.trim(n.relpath.text, "\"`")
+    if !c.advanced || path != "raven:spec" {
+        diag_node(c, .E_IMPORT, n, "imports are not part of the verified fragment (no IO, OS or FFI)%s",
+            " (the advanced fragment allows only import \"raven:spec\")" if c.advanced else "")
+        return
+    }
+    if n.name.text != "" || n.is_using || len(n.attributes) > 0 {
+        diag_node(c, .E_IMPORT, n, "import \"raven:spec\" must be imported without an alias, `using` or attributes")
+        return
+    }
+    if c.spec_name != "" {
+        diag_node(c, .E_IMPORT, n, "\"raven:spec\" is imported twice")
+        return
+    }
+    c.spec_name = "spec"
 }
 
 collect_value_decl :: proc(c: ^Ctx, vd: ^ast.Value_Decl) {
@@ -442,9 +518,23 @@ collect_value_decl :: proc(c: ^Ctx, vd: ^ast.Value_Decl) {
     switch v in value.derived_expr {
     case ^ast.Proc_Lit:
         entry.kind = .Proc
+        if c.advanced && proc_is_generic(v.type) {
+            entry.kind = .Generic_Proc
+        }
         check_attributes(c, vd, entry, true)
     case ^ast.Struct_Type:
         entry.kind = .Struct
+        if c.advanced && v.poly_params != nil {
+            entry.kind = .Generic_Struct
+        }
+        check_attributes(c, vd, entry, false)
+    case ^ast.Call_Expr:
+        // `Buf4 :: Bounded_Buf(u32, 4)` is a type alias when the callee is a parametric struct (decided on
+        // first use, the generic may be declared later); otherwise a constant expression as before
+        entry.kind = .Const
+        if c.advanced {
+            entry.kind = .Unknown
+        }
         check_attributes(c, vd, entry, false)
     case ^ast.Enum_Type:
         entry.kind = .Enum
@@ -461,14 +551,21 @@ collect_value_decl :: proc(c: ^Ctx, vd: ^ast.Value_Decl) {
     case ^ast.Proc_Group:
         diag_node(c, .E_UNSUPPORTED_SYNTAX, value, "procedure groups are not supported")
         return
-    case ^ast.Bit_Set_Type, ^ast.Bit_Field_Type, ^ast.Map_Type, ^ast.Array_Type, ^ast.Dynamic_Array_Type, ^ast.Pointer_Type,
+    case ^ast.Array_Type:
+        if !c.advanced {
+            diag_node(c, .E_UNSUPPORTED_TYPE, value, "this type declaration is not part of the verified fragment")
+            return
+        }
+        entry.kind = .Alias // `Row :: [3]u8`
+        check_attributes(c, vd, entry, false)
+    case ^ast.Bit_Set_Type, ^ast.Bit_Field_Type, ^ast.Map_Type, ^ast.Dynamic_Array_Type, ^ast.Pointer_Type,
          ^ast.Multi_Pointer_Type, ^ast.Matrix_Type, ^ast.Proc_Type, ^ast.Typeid_Type, ^ast.Helper_Type, ^ast.Poly_Type,
          ^ast.Fixed_Capacity_Dynamic_Array_Type, ^ast.Relative_Type:
         diag_node(c, .E_UNSUPPORTED_TYPE, value, "this type declaration is not part of the verified fragment")
         return
     case ^ast.Bad_Expr, ^ast.Implicit, ^ast.Undef, ^ast.Basic_Lit, ^ast.Basic_Directive, ^ast.Ellipsis, ^ast.Comp_Lit,
          ^ast.Tag_Expr, ^ast.Unary_Expr, ^ast.Binary_Expr, ^ast.Paren_Expr, ^ast.Selector_Expr, ^ast.Implicit_Selector_Expr,
-         ^ast.Selector_Call_Expr, ^ast.Index_Expr, ^ast.Deref_Expr, ^ast.Slice_Expr, ^ast.Matrix_Index_Expr, ^ast.Call_Expr,
+         ^ast.Selector_Call_Expr, ^ast.Index_Expr, ^ast.Deref_Expr, ^ast.Slice_Expr, ^ast.Matrix_Index_Expr,
          ^ast.Field_Value, ^ast.Ternary_If_Expr, ^ast.Ternary_When_Expr, ^ast.Or_Else_Expr, ^ast.Or_Return_Expr,
          ^ast.Or_Branch_Expr, ^ast.Type_Assertion, ^ast.Type_Cast, ^ast.Auto_Cast, ^ast.Asm_Template, ^ast.Asm_Register,
          ^ast.Asm_Label, ^ast.Asm_Memory_Operand, ^ast.Asm_Register_Group:
@@ -496,7 +593,7 @@ is_reserved_name :: proc(name: string) -> bool {
         return true
     }
     switch name {
-    case "bool", "true", "false", "nil", "_ret":
+    case "bool", "true", "false", "nil", "_ret", "_call", "_par":
         return true
     }
     return false
@@ -549,6 +646,8 @@ Type_Ctx :: enum u8 {
     Param,
     Result,
     Local,
+    Decl, // explicit type of a local declaration
+    Elem, // element of an array or slice
 }
 
 resolve_type :: proc(c: ^Ctx, e: ^ast.Expr, where_: Type_Ctx) -> (t: Type, ok: bool) {
@@ -556,6 +655,15 @@ resolve_type :: proc(c: ^Ctx, e: ^ast.Expr, where_: Type_Ctx) -> (t: Type, ok: b
     switch n in x.derived_expr {
     case ^ast.Ident:
         name := n.name
+        if c.subst != nil {
+            if item, found := subst_find(c.subst, name); found {
+                if item.bound && item.arg.is_type {
+                    return item.arg.type, true
+                }
+                diag_node(c, .E_TYPE_MISMATCH, x, "'%s' is not a type parameter", name)
+                return {}, false
+            }
+        }
         if k, is_int := int_kind_from_name(name); is_int {
             return type_int(k), true
         }
@@ -591,6 +699,10 @@ resolve_type :: proc(c: ^Ctx, e: ^ast.Expr, where_: Type_Ctx) -> (t: Type, ok: b
             classify_unknown(c, entry)
         }
         #partial switch entry.kind {
+        case .Generic_Struct:
+            entry.inst_count += 1
+            diag_node(c, .E_GENERIC_SPEC, x, "parametric struct '%s' needs its arguments: write %s(...)", name, name)
+            return {}, false
         case .Struct:
             if !resolve_entry(c, entry) {
                 return {}, false
@@ -612,14 +724,23 @@ resolve_type :: proc(c: ^Ctx, e: ^ast.Expr, where_: Type_Ctx) -> (t: Type, ok: b
     case ^ast.Pointer_Type:
         switch where_ {
         case .Field:  diag_node(c, .E_POINTER_FIELD, x, "pointer-typed struct fields are not supported")
-        case .Result: diag_node(c, .E_STATE_ESCAPE, x, "a procedure must not return a pointer")
+        case .Result:
+            if c.advanced {
+                diag_node(c, .E_BORROW_ESCAPE, x, "a procedure must not return a pointer: a borrow cannot outlive the call")
+            } else {
+                diag_node(c, .E_STATE_ESCAPE, x, "a procedure must not return a pointer")
+            }
         case .Param:  diag_node(c, .E_RAW_POINTER, x, "pointer parameters other than the leading ^State are not supported")
-        case .Local:  diag_node(c, .E_RAW_POINTER, x, "pointer-typed locals are not supported")
+        case .Local, .Decl:  diag_node(c, .E_RAW_POINTER, x, "pointer-typed locals are not supported")
+        case .Elem:   diag_node(c, .E_RAW_POINTER, x, "pointer-typed array elements are not supported")
         }
         return {}, false
     case ^ast.Multi_Pointer_Type:
         diag_node(c, .E_RAW_POINTER, x, "multi-pointers are not supported")
     case ^ast.Array_Type:
+        if c.advanced {
+            return resolve_array_type(c, n, x, where_)
+        }
         if n.len == nil {
             diag_node(c, .E_SLICE, x, "slices are not supported")
         } else {
@@ -632,7 +753,17 @@ resolve_type :: proc(c: ^Ctx, e: ^ast.Expr, where_: Type_Ctx) -> (t: Type, ok: b
     case ^ast.Union_Type:
         diag_node(c, .E_UNION, x, "unions are not supported")
     case ^ast.Poly_Type:
+        if c.subst != nil {
+            return resolve_poly_type(c, n, x)
+        }
         diag_node(c, .E_POLYMORPHIC, x, "polymorphic types are not supported")
+    case ^ast.Typeid_Type:
+        diag_node(c, .E_UNSUPPORTED_TYPE, x, "`typeid` values do not exist at run time; only `$T: typeid` compile-time parameters are supported")
+    case ^ast.Call_Expr:
+        if c.advanced {
+            return resolve_generic_application(c, n, x)
+        }
+        diag_node(c, .E_UNSUPPORTED_TYPE, x, "this is not a supported type")
     case ^ast.Proc_Type:
         diag_node(c, .E_PROC_VALUE, x, "procedure-typed values are not supported")
     case ^ast.Selector_Expr:
@@ -643,9 +774,9 @@ resolve_type :: proc(c: ^Ctx, e: ^ast.Expr, where_: Type_Ctx) -> (t: Type, ok: b
         diag_node(c, .E_UNSUPPORTED_TYPE, x, "`distinct` types are not supported")
     case ^ast.Bad_Expr, ^ast.Implicit, ^ast.Undef, ^ast.Basic_Lit, ^ast.Basic_Directive, ^ast.Ellipsis, ^ast.Proc_Lit,
          ^ast.Comp_Lit, ^ast.Tag_Expr, ^ast.Unary_Expr, ^ast.Binary_Expr, ^ast.Paren_Expr, ^ast.Implicit_Selector_Expr,
-         ^ast.Selector_Call_Expr, ^ast.Index_Expr, ^ast.Deref_Expr, ^ast.Slice_Expr, ^ast.Matrix_Index_Expr, ^ast.Call_Expr,
+         ^ast.Selector_Call_Expr, ^ast.Index_Expr, ^ast.Deref_Expr, ^ast.Slice_Expr, ^ast.Matrix_Index_Expr,
          ^ast.Field_Value, ^ast.Ternary_If_Expr, ^ast.Ternary_When_Expr, ^ast.Or_Else_Expr, ^ast.Or_Return_Expr,
-         ^ast.Or_Branch_Expr, ^ast.Type_Assertion, ^ast.Type_Cast, ^ast.Auto_Cast, ^ast.Proc_Group, ^ast.Typeid_Type,
+         ^ast.Or_Branch_Expr, ^ast.Type_Assertion, ^ast.Type_Cast, ^ast.Auto_Cast, ^ast.Proc_Group,
          ^ast.Helper_Type, ^ast.Bit_Set_Type, ^ast.Relative_Type, ^ast.Matrix_Type, ^ast.Bit_Field_Type, ^ast.Asm_Template,
          ^ast.Asm_Register, ^ast.Asm_Label, ^ast.Asm_Memory_Operand, ^ast.Asm_Register_Group:
         diag_node(c, .E_UNSUPPORTED_TYPE, x, "this is not a supported type")
@@ -653,6 +784,61 @@ resolve_type :: proc(c: ^Ctx, e: ^ast.Expr, where_: Type_Ctx) -> (t: Type, ok: b
         diag_node(c, .E_UNSUPPORTED_TYPE, x, "this is not a supported type")
     }
     return {}, false
+}
+
+// `[N]T` (N a constant, 1..MAX_STATIC_ARRAY_LEN) and `[]T`.
+resolve_array_type :: proc(c: ^Ctx, n: ^ast.Array_Type, x: ^ast.Expr, where_: Type_Ctx) -> (t: Type, ok: bool) {
+    if n.tag != nil {
+        diag_node(c, .E_UNSUPPORTED_TYPE, x, "array type tags (#soa, #simd, ...) are not supported")
+        return {}, false
+    }
+    if n.len == nil {
+        switch where_ {
+        case .Field, .Elem:
+            diag_node(c, .E_SLICE_FIELD, x, "a slice is a borrowed view and cannot be a struct field or an array element")
+            return {}, false
+        case .Result:
+            diag_node(c, .E_SLICE_ESCAPE, x, "a procedure must not return a slice (it would outlive its owner)")
+            return {}, false
+        case .Local:
+            diag_node(c, .E_SLICE, x, "slice types are only allowed as parameter types")
+            return {}, false
+        case .Param, .Decl:
+        }
+        elem, eok := resolve_type(c, n.elem, .Elem)
+        if !eok {
+            return {}, false
+        }
+        return type_slice(elem, c.m.alloc), true
+    }
+    if q, is_q := n.len.derived_expr.(^ast.Unary_Expr); is_q && q.op.kind == .Question {
+        diag_node(c, .E_ARRAY_LEN, x, "inferred array lengths `[?]T` are not supported; write the length")
+        return {}, false
+    }
+    // A local type inside a procedure body is lowered in the procedure's scope, so that a local variable used as the
+    // length is reported as "not a constant" (E_NOT_CONST) rather than as an unknown name (as spec.bound does).
+    le: ^Expr
+    if (where_ == .Local || where_ == .Decl) && c.fn != nil {
+        le = lower_expr(c, n.len, Type{})
+    } else {
+        le = lower_expr_const(c, n.len)
+    }
+    if is_invalid(le) {
+        return {}, false
+    }
+    length, lok := const_int_value(c, le)
+    if !lok {
+        return {}, false
+    }
+    if length < 1 || length > MAX_STATIC_ARRAY_LEN {
+        diag_node(c, .E_ARRAY_LEN, n.len, "array length %v is outside 1..%d", length, MAX_STATIC_ARRAY_LEN)
+        return {}, false
+    }
+    elem, eok := resolve_type(c, n.elem, .Elem)
+    if !eok {
+        return {}, false
+    }
+    return type_array(elem, int(length), c.m.alloc), true
 }
 
 classify_unknown :: proc(c: ^Ctx, e: ^Entry) {
@@ -665,6 +851,16 @@ classify_unknown :: proc(c: ^Ctx, e: ^Entry) {
     }
     e.classifying = true
     defer e.classifying = false
+    if call, is_call := ast.unparen_expr(e.vd.values[0]).derived_expr.(^ast.Call_Expr); is_call {
+        // only reachable in the advanced fragment: `A :: G(args)` is a type when G is a parametric struct
+        e.kind = .Const
+        if gid, gok := ast.unparen_expr(call.expr).derived_expr.(^ast.Ident); gok {
+            if other, found := c.by_name[intern(c, gid.name)]; found && other.kind == .Generic_Struct {
+                e.kind = .Alias
+            }
+        }
+        return
+    }
     id := ast.unparen_expr(e.vd.values[0]).derived_expr.(^ast.Ident)
     name := id.name
     is_type := false
@@ -680,7 +876,7 @@ classify_unknown :: proc(c: ^Ctx, e: ^Entry) {
             }
             classify_unknown(c, other)
         }
-        is_type = other.kind == .Struct || other.kind == .Enum || other.kind == .Alias
+        is_type = other.kind == .Struct || other.kind == .Enum || other.kind == .Alias || other.kind == .Generic_Struct
     } else {
         // builtin type names we reject (int, f32, string, ...) are still aliases
         switch name {
@@ -694,6 +890,9 @@ classify_unknown :: proc(c: ^Ctx, e: ^Entry) {
 resolve_entry :: proc(c: ^Ctx, e: ^Entry) -> bool {
     if e.kind == .Unknown {
         classify_unknown(c, e)
+    }
+    if e.kind == .Generic_Struct || e.kind == .Generic_Proc {
+        return !e.failed // never lowered itself, only instantiated
     }
     switch e.state {
     case .Done:
@@ -739,7 +938,7 @@ lower_alias :: proc(c: ^Ctx, e: ^Entry) -> bool {
 lower_struct :: proc(c: ^Ctx, e: ^Entry) -> bool {
     st := ast.unparen_expr(e.vd.values[0]).derived_expr.(^ast.Struct_Type)
     ok := true
-    if st.poly_params != nil {
+    if st.poly_params != nil && c.subst == nil {
         diag_node(c, .E_POLYMORPHIC, st.poly_params, "polymorphic structs are not supported")
         ok = false
     }
@@ -795,7 +994,7 @@ lower_struct :: proc(c: ^Ctx, e: ^Entry) -> bool {
     if !ok {
         return false
     }
-    append(&c.m.structs, Struct_Decl{e.name, node_span(c, e.vd), fields[:]})
+    append(&c.m.structs, Struct_Decl{name = e.name, span = node_span(c, e.vd), fields = fields[:]})
     return true
 }
 
@@ -936,8 +1135,8 @@ lower_const :: proc(c: ^Ctx, e: ^Entry) -> bool {
         if !tok {
             return false
         }
-        if t.kind == .Struct {
-            diag_node(c, .E_UNSUPPORTED_TYPE, e.vd.type, "struct constants are not supported")
+        if t.kind == .Struct || t.kind == .Array || t.kind == .Slice {
+            diag_node(c, .E_UNSUPPORTED_TYPE, e.vd.type, "struct and array constants are not supported")
             return false
         }
         decl_type = t
@@ -952,8 +1151,8 @@ lower_const :: proc(c: ^Ctx, e: ^Entry) -> bool {
             return false
         }
     }
-    if ex.type.kind == .Struct {
-        diag_node(c, .E_UNSUPPORTED_TYPE, e.vd.values[0], "struct constants are not supported")
+    if ex.type.kind == .Struct || ex.type.kind == .Array || ex.type.kind == .Slice {
+        diag_node(c, .E_UNSUPPORTED_TYPE, e.vd.values[0], "struct and array constants are not supported")
         return false
     }
     v, vok := const_int_value(c, ex)
@@ -985,7 +1184,7 @@ resolve_signature :: proc(c: ^Ctx, e: ^Entry) {
         ok = false
     }
     pt := pl.type
-    if pt.generic {
+    if pt.generic && c.subst == nil {
         at: ^ast.Node = pt
         if pt.params != nil {
             outer: for f in pt.params.list {
@@ -1018,12 +1217,26 @@ resolve_signature :: proc(c: ^Ctx, e: ^Entry) {
     state_found := false
     if ok && pt.params != nil {
         for f in pt.params.list {
-            if f.flags != {} || f.default_value != nil || f.type == nil {
+            if c.subst != nil && is_compile_time_param(f) {
+                continue // `$T: typeid` / `$N: u32`: bound by the substitution, not a runtime parameter
+            }
+            flags := f.flags
+            by_ptr := false
+            if c.advanced && .By_Ptr in flags {
+                by_ptr = true // a read-only parameter: the callee cannot observe a difference from a copy
+                flags -= {.By_Ptr}
+            }
+            if flags != {} || f.default_value != nil || f.type == nil {
                 diag_node(c, .E_UNSUPPORTED_SYNTAX, f, "parameter qualifiers, defaults and inferred types are not supported")
                 ok = false
                 continue
             }
             _, is_ptr := f.type.derived_expr.(^ast.Pointer_Type)
+            if by_ptr && is_ptr {
+                diag_node(c, .E_UNSUPPORTED_SYNTAX, f, "#by_ptr cannot qualify a pointer parameter")
+                ok = false
+                continue
+            }
             for nm in f.names {
                 id, is_id := nm.derived_expr.(^ast.Ident)
                 if !is_id {
@@ -1035,6 +1248,37 @@ resolve_signature :: proc(c: ^Ctx, e: ^Entry) {
                 if is_reserved_name(pname) {
                     diag_node(c, .E_DUPLICATE_DECL, nm, "'%s' redeclares a universe name or compiler temporary; the verified fragment does not model shadowing it", pname)
                     ok = false
+                    continue
+                }
+                if is_ptr && c.advanced {
+                    pointer := f.type.derived_expr.(^ast.Pointer_Type)
+                    elem_t, eok := resolve_pointee(c, pointer.elem)
+                    if !eok {
+                        ok = false
+                        continue
+                    }
+                    dup := false
+                    for l in pd.locals {
+                        if l.name == pname && pname != "_" {
+                            dup = true
+                        }
+                    }
+                    if dup || (state_found && pname == pd.state_name) {
+                        diag_node(c, .E_DUPLICATE_DECL, nm, "duplicate parameter '%s'", pname)
+                        ok = false
+                        continue
+                    }
+                    if len(pd.locals) == 0 && !state_found && elem_t.kind == .Struct {
+                        // the leading ^Struct is the mutable state (stage 6 semantics)
+                        state_found = true
+                        pd.kind = .State_Update
+                        pd.state_type = elem_t.name
+                        pd.state_name = pname
+                        continue
+                    }
+                    // any other `^T`: an exclusive borrow; the local holds the pointee
+                    append(&pd.locals, Local{len(pd.locals), pname, elem_t, true, false})
+                    append(&pd.param_modes, Param_Mode.Mut_Ptr)
                     continue
                 }
                 if is_ptr {
@@ -1081,7 +1325,8 @@ resolve_signature :: proc(c: ^Ctx, e: ^Entry) {
                     ok = false
                     continue
                 }
-                append(&pd.locals, Local{len(pd.locals), pname, pt_, true})
+                append(&pd.locals, Local{len(pd.locals), pname, pt_, true, false})
+                append(&pd.param_modes, Param_Mode.Shared_Ptr if by_ptr else Param_Mode.Value)
             }
         }
     }

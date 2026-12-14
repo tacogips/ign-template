@@ -49,14 +49,113 @@ lean_value :: proc(sb: ^strings.Builder, ns: string, m: ^Module, t: Type, v: Val
             lean_value(sb, ns, m, f.type, v.fields[i])
         }
         fmt.sbprintf(sb, " }} : %s.%s)", ns, ltype_name(t.name))
-    case .Invalid, .Untyped_Int:
+    case .Invalid, .Untyped_Int, .Array, .Slice:
+        // arrays and slices are refused by backend_gate before any vector is generated
     }
+}
+
+// The advanced fragment: every procedure returns `Except RavenFault R`, R being the tuple State × Result × the final
+// value of every `^T` / `[]T` parameter that is written (see emit_lean_adv.odin). The expected outcome comes from the
+// reference evaluator, fault kinds by name, so a fault of another kind fails the guard.
+@(private = "file")
+lean_vectors_adv :: proc(m: ^Module, namespace, import_name: string, seed: u64, count: int, check_invariants: bool, vec_native: ^Vec_Native) -> (text: string, ok: bool) {
+    vec_small_bias = true
+    defer vec_small_bias = false
+    defer vec_small_only = false
+    sb: strings.Builder
+    fmt.sbprintf(&sb, "-- raven-ir lean-vectors: expected values computed by the IR reference evaluator\n")
+    fmt.sbprintf(&sb, "-- seed %d, %d vectors per procedure (and %d with small integers only)\n", seed, count, count / 2)
+    fmt.sbprintf(&sb, "import %s\n\n", import_name)
+    total := 0
+    faults := 0
+    kinds := make(map[Fault_Kind]bool)
+    type_names := make(map[string]string)
+    for t in m.enums { type_names[t.name] = ltype_name(t.name) }
+    for t in m.structs { type_names[t.name] = ltype_name(t.name) }
+    for &p in m.procs {
+        r := Vec_Rng{seed * 0x9E3779B97F4A7C15 + u64(len(p.name)) * 2654435761 + 1}
+        for _ in 0 ..< 4 {
+            vec_rng_next(&r)
+        }
+        fmt.sbprintf(&sb, "-- %s\n", p.name)
+        retry_small := false
+        for i := 0; i < count + count / 2; {
+            vec_small_only = retry_small || i >= count
+            budget := Vector_Budget{steps = 2048}
+            args := make([]Value, p.param_count, context.allocator)
+            for j in 0 ..< p.param_count {
+                args[j] = gen_value(m, p.locals[j].type, &r, i, j)
+            }
+            state: Value
+            sp: ^Value
+            if p.kind == .State_Update {
+                state = gen_value(m, Type{kind = .Struct, name = p.state_type}, &r, i, 3)
+                sp = &state
+            }
+            // the call text first: the evaluator writes through slice arguments
+            call := strings.Builder{}
+            fmt.sbprintf(&call, "(%s.%s", namespace, decl_name(type_names, p.name))
+            if sp != nil {
+                strings.write_string(&call, " ")
+                lean_value_adv(&call, namespace, m, Type{kind = .Struct, name = p.state_type}, state)
+            }
+            for j in 0 ..< p.param_count {
+                strings.write_string(&call, " ")
+                lean_value_adv(&call, namespace, m, p.locals[j].type, args[j])
+            }
+            strings.write_string(&call, ")")
+            native_body := vec_native_body(m, &p, sp, args) if vec_native != nil else ""
+            ret, outs, f, called := call_proc_borrows(m, p.name, sp, args, Eval_Options{check_invariants = check_invariants}, context.allocator, &budget)
+            if budget.exhausted && !vec_small_only {
+                retry_small = true
+                fmt.sbprintf(&sb, "-- %s vector %d: resampled with small inputs after evaluator budget\n", p.name, i)
+                continue
+            }
+            if !called {
+                return "", false
+            }
+            if vec_native != nil && !vec_native_commit(vec_native, m, &p, native_body, sp, ret, outs, f) {
+                return "", false
+            }
+            retry_small = false
+            i += 1
+            total += 1
+            if f.kind != .None {
+                faults += 1
+                kinds[f.kind] = true
+                fmt.sbprintf(&sb, "#guard (match %s with | .error e => decide (e = %s.RavenFault.%v) | .ok _ => false)\n", strings.to_string(call), namespace, f.kind)
+                continue
+            }
+            items := make([dynamic]string)
+            if p.kind == .State_Update {
+                b := strings.Builder{}
+                lean_value_adv(&b, namespace, m, Type{kind = .Struct, name = p.state_type}, state)
+                append(&items, strings.to_string(b))
+            }
+            if p.has_result {
+                b := strings.Builder{}
+                lean_value_adv(&b, namespace, m, p.result, ret)
+                append(&items, strings.to_string(b))
+            }
+            for mode, j in p.param_modes {
+                if mode == .Mut_Ptr || mode == .Mut_Slice {
+                    b := strings.Builder{}
+                    lean_value_adv(&b, namespace, m, p.locals[j].type, outs[j])
+                    append(&items, strings.to_string(b))
+                }
+            }
+            expect := la_tuple_term(items[:])
+            fmt.sbprintf(&sb, "#guard (match %s with | .ok r => decide (r = %s) | .error _ => false)\n", strings.to_string(call), expect)
+        }
+    }
+    fmt.sbprintf(&sb, "-- %d vectors, %d expected faults\n", total, faults)
+    return strings.to_string(sb), true
 }
 
 // Lean text with `count` vectors per procedure, or ok = false when the module does not
 // load cleanly or cannot be extracted. `import_name` is the Lean module of the extraction.
-lean_vectors :: proc(m: ^Module, namespace, import_name: string, seed: u64, count: int, allocator := context.allocator) -> (text: string, ok: bool) {
-    if !module_ok(m) || count < 1 {
+lean_vectors :: proc(m: ^Module, namespace, import_name: string, seed: u64, count: int, allocator := context.allocator, check_invariants := false, vec_native: ^Vec_Native = nil) -> (text: string, ok: bool) {
+    if !module_ok(m) || count < 1 || len(backend_gate(m, "Lean")) > 0 {
         return "", false
     }
     scratch: mem.Dynamic_Arena
@@ -64,9 +163,13 @@ lean_vectors :: proc(m: ^Module, namespace, import_name: string, seed: u64, coun
     defer mem.dynamic_arena_destroy(&scratch)
     context.allocator = mem.dynamic_arena_allocator(&scratch)
     faulty := make(map[string]bool)
-    _, _, extracted := extract_lean(m, Lean_Options{module_name = namespace}, context.allocator, &faulty)
+    _, _, extracted := extract_lean(m, Lean_Options{module_name = namespace, check_invariants = check_invariants}, context.allocator, &faulty)
     if !extracted {
         return "", false
+    }
+    if module_is_advanced(m) {
+        t, vok := lean_vectors_adv(m, namespace, import_name, seed, count, check_invariants, vec_native)
+        return strings.clone(t, allocator), vok
     }
     sb: strings.Builder
     fmt.sbprintf(&sb, "-- raven-ir lean-vectors: expected values computed by the IR reference evaluator\n")
@@ -74,6 +177,9 @@ lean_vectors :: proc(m: ^Module, namespace, import_name: string, seed: u64, coun
     fmt.sbprintf(&sb, "import %s\n\n", import_name)
     total := 0
     faults := 0
+    type_names := make(map[string]string)
+    for t in m.enums { type_names[t.name] = ltype_name(t.name) }
+    for t in m.structs { type_names[t.name] = ltype_name(t.name) }
     for &p in m.procs {
         r := Vec_Rng{seed * 0x9E3779B97F4A7C15 + u64(len(p.name)) * 2654435761 + 1}
         for _ in 0 ..< 4 {
@@ -100,7 +206,7 @@ lean_vectors :: proc(m: ^Module, namespace, import_name: string, seed: u64, coun
                 return "", false
             }
             call := strings.Builder{}
-            fmt.sbprintf(&call, "(%s.%s", namespace, lval(p.name))
+            fmt.sbprintf(&call, "(%s.%s", namespace, decl_name(type_names, p.name))
             if sp != nil {
                 strings.write_string(&call, " ")
                 lean_value(&call, namespace, m, Type{kind = .Struct, name = p.state_type}, before)

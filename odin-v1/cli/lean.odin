@@ -73,28 +73,29 @@ skip_word :: proc(s, word: string) -> (rest: string, found: bool) {
 	return t, false
 }
 
-// Fail closed: an .olean of a local module that this invocation did not build (an import line the
-// scanner above does not recognise) is removed, so Lean cannot load a stale build of it. Lean then
-// reports the import as unknown instead of checking the proof against old definitions.
-lean_drop_stale :: proc(ctx: ^Lean_Ctx) {
-	found := make([dynamic]string)
-	if !walk_files(ctx.olean_dir, ".olean", &found) {
-		return
+// Only the explicit olean command publishes artifacts. Each compilation uses
+// its own search directory so unrecognised imports cannot resolve to previously
+// generated local modules, and another verifier cannot remove our dependencies.
+publish_oleans :: proc(root, scratch: string) -> int {
+	files := make([dynamic]string)
+	if !walk_files(scratch, ".olean", &files) || len(files) == 0 {
+		return fail(EXIT_FAILURE, "no Lean modules produced in %s", scratch)
 	}
-	for olean in found {
-		stem := strings.trim_suffix(olean, ".olean")
-		rel := strings.concatenate({stem, ".lean"})
-		if rel in ctx.built || !os.is_file(join_path(ctx.src_root, rel)) {
-			continue
+	for rel in files {
+		dst := join_path(root, rel)
+		if !mkdir_p(dirname(dst)) {
+			return fail(EXIT_FAILURE, "cannot create %s", dirname(dst))
 		}
-		os.remove(join_path(ctx.olean_dir, olean))
-		os.remove(join_path(ctx.olean_dir, strings.concatenate({stem, ".ilean"})))
+		if err := os.rename(join_path(scratch, rel), dst); err != nil {
+			return fail(EXIT_FAILURE, "cannot publish %s: %v", dst, err)
+		}
 	}
+	return 0
 }
 
 // The module named by an `import a.b.C` line. Lean accepts leading blanks and the modifiers
 // `public`, `meta` before `import` and `all` after it; a line this does not recognise is not
-// skipped silently, see lean_drop_stale.
+// skipped silently, the local search path starts empty.
 parse_import :: proc(line: string) -> (module: string, ok: bool) {
 	rest := line
 	for modifier in ([]string{"public", "meta"}) {
@@ -219,9 +220,30 @@ cmd_lean :: proc(args: []string) -> int {
 		return EXIT_USAGE
 	}
 
+	// Lean resolves symlinks before checking that the source lies under --root.
+	default_root := "."
+	if command == "olean" && strings.has_prefix(strings.trim_prefix(file, "./"), ".raven/") {
+		default_root = ".raven"
+		file = strings.trim_prefix(file, "./")
+	}
 	ctx := Lean_Ctx {
-		src_root  = env_or("RAVEN_LEAN_SRC", "."),
+		src_root  = env_or("RAVEN_LEAN_SRC", default_root),
 		olean_dir = absolute(env_or("RAVEN_LEAN_OLEAN", ".raven/olean")),
+	}
+	output := ctx.olean_dir
+	private_modules := command == "prove" || command == "audit" || command == "olean"
+	if private_modules {
+		if !mkdir_p(output) {
+			return fail(EXIT_FAILURE, "cannot create %s", output)
+		}
+		scratch, err := os.make_directory_temp(output, "verify.", context.allocator)
+		if err != nil {
+			return fail(EXIT_FAILURE, "cannot create a private Lean directory: %v", err)
+		}
+		ctx.olean_dir = scratch
+	}
+	defer if private_modules {
+		os.remove_all(ctx.olean_dir)
 	}
 	lean_path := os.get_env_alloc("LEAN_PATH", context.allocator)
 	os.set_env("LEAN_PATH", fmt.aprintf("%s%c%s", ctx.olean_dir, PATH_SEP, lean_path) if lean_path != "" else ctx.olean_dir)
@@ -231,19 +253,20 @@ cmd_lean :: proc(args: []string) -> int {
 		if code := lean_build_imports(&ctx, file); code != 0 {
 			return code
 		}
-		lean_drop_stale(&ctx)
 		rel := strings.trim_prefix(strings.trim_prefix(file, fmt.aprintf("%s/", ctx.src_root)), "./")
-		if !os.is_file(join_path(ctx.src_root, rel)) {
+		if is_absolute(rel) || strings.contains(join_path("/", rel), "/../") || !strings.has_suffix(rel, ".lean") || !os.is_file(join_path(ctx.src_root, rel)) {
 			fmt.eprintfln("%s is not under RAVEN_LEAN_SRC=%s", file, ctx.src_root)
 			return EXIT_USAGE
 		}
-		return lean_build_module(&ctx, rel)
+		if code := lean_build_module(&ctx, rel); code != 0 {
+			return code
+		}
+		return publish_oleans(output, ctx.olean_dir)
 	case "prove", "audit":
 		// Proof checking accepts any readable Lean file (as in Stage 1).
 		if code := lean_build_imports(&ctx, file); code != 0 {
 			return code
 		}
-		lean_drop_stale(&ctx)
 		if command == "prove" {
 			if code := run({"lean", "-DwarningAsError=true", file}); code != 0 {
 				return code
@@ -285,7 +308,12 @@ cmd_lean :: proc(args: []string) -> int {
 	if code := run({"python", AUDIT, "exports", file, exports}); code != 0 {
 		return code
 	}
-	if code := run({"lean", "-DwarningAsError=true", "-c", c_file, file}); code != 0 {
+	// A scratch source can live outside the checkout through the .raven link.
+	compile := []string{"lean", "-DwarningAsError=true", "-c", c_file, file}
+	if strings.has_prefix(module, ".raven/") {
+		compile = {"lean", "-DwarningAsError=true", "--root=.raven", "-c", c_file, file}
+	}
+	if code := run(compile); code != 0 {
 		return code
 	}
 	{

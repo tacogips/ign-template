@@ -27,6 +27,8 @@ import "core:strings"
 Lean_Options :: struct {
     module_name:  string, // Lean namespace; defaults to the CamelCase package name
     source_label: string, // path recorded in the header
+    // advanced fragment: a false spec.invariant is a fault (Invariant_Violation), as with eval.odin's switch
+    check_invariants: bool,
 }
 
 LEAN_FORMAT :: "raven-ir/1 lean"
@@ -171,7 +173,6 @@ LEAN_CORE_NAMESPACES :: []string{
     "throwThe", "tryCatchThe", "wfParam", "withTheReader",
 }
 
-@(private = "file")
 lean_reserved :: proc(s: string) -> bool {
     for r in LEAN_RESERVED {
         if s == r {
@@ -186,7 +187,7 @@ lean_reserved :: proc(s: string) -> bool {
     return false
 }
 
-@(private = "file")
+@(private)
 lean_core_namespace :: proc(s: string) -> bool {
     for r in LEAN_CORE_NAMESPACES {
         if s == r {
@@ -198,8 +199,8 @@ lean_core_namespace :: proc(s: string) -> bool {
 
 // A declaration of the namespace that Lean writes for a type or its derived instances.
 @(private = "file")
-lean_generated_name :: proc(q: ^L, s: string) -> bool {
-    for _, tn in q.ltype {
+lean_generated_name :: proc(types: map[string]string, s: string) -> bool {
+    for _, tn in types {
         if s == tn || s == strings.concatenate({"instRepr", tn}) || s == strings.concatenate({"instDecidableEq", tn}) || s == strings.concatenate({"instInhabited", tn}) {
             return true
         }
@@ -208,10 +209,9 @@ lean_generated_name :: proc(q: ^L, s: string) -> bool {
 }
 
 // The name of a procedure or constant: a declaration must not be one that Lean generates for a type.
-@(private = "file")
-decl_name :: proc(q: ^L, name: string) -> string {
+decl_name :: proc(types: map[string]string, name: string) -> string {
     n := lval(name)
-    if lean_generated_name(q, n) {
+    if lean_generated_name(types, n) {
         return strings.concatenate({"u_", n})
     }
     return n
@@ -226,7 +226,7 @@ suffixed :: proc(name: string, n: int) -> string {
     return fmt.aprintf("%s_%d", name, n)
 }
 
-@(private = "file")
+@(private)
 plain_ident :: proc(s: string) -> bool {
     if s == "" {
         return false
@@ -589,6 +589,9 @@ expr :: proc(q: ^L, e: ^Expr) -> Ev {
         }
         fmt.sbprintf(&sb, " }} : %s)", q.ltype[e.type.name])
         return finish(prefix, {strings.to_string(sb), false})
+    case Index_Read, Slice_Expr, Len_Expr, Array_Lit:
+        // refused by backend_gate before emission; never silently approximated
+        l_diag(q, .E_INTERNAL, e.span, "advanced expression reached the Lean emitter")
     }
     return {"(0 : Int)", false}
 }
@@ -657,21 +660,15 @@ binary :: proc(q: ^L, e: ^Expr, n: Binary) -> Ev {
         }
         return finish(prefix, {fmt.aprintf("(%s %s %s)", a, op, b), false})
     case .Div, .Rem:
-        zero_possible := true
-        neg1_possible := int_signed(k)
         lit, is_lit := literal_int(n.right)
-        if is_lit {
-            zero_possible = lit == 0
-            neg1_possible = neg1_possible && lit == -1
-        }
         name := "div" if n.op == .Div else "rem"
         if is_lit && lit == 0 {
             always_faults(q, e.span, "division by the literal 0")
         }
-        if zero_possible || neg1_possible {
+        // a literal divisor that is neither 0 nor -1 cannot fault (decided by ir/kernel)
+        if !kernel_can_elide_div(k, is_lit, lit) {
             return finish(prefix, {fmt.aprintf("(%s %s %s)", helper(q, name, k), a, b), true})
         }
-        // a literal divisor that is neither 0 nor -1 cannot fault
         if !int_signed(k) {
             return finish(prefix, {fmt.aprintf("(%s %s %s)", a, "/" if n.op == .Div else "%", b), false})
         }
@@ -684,7 +681,7 @@ binary :: proc(q: ^L, e: ^Expr, n: Binary) -> Ev {
     case .Shl, .Shr:
         count := to_int(q, n.right.type, b)
         name := "shl" if n.op == .Shl else "shr"
-        if c, ok := literal_int(n.right); ok && c >= 0 && c < i128(int_bits(k)) {
+        if c, ok := literal_int(n.right); kernel_can_elide_shift(k, ok, c) {
             return finish(prefix, {fmt.aprintf("(%s %s %d)", helper(q, strings.concatenate({name, "_raw"}), k), a, c), false})
         }
         if c, ok := literal_int(n.right); ok {
@@ -699,32 +696,61 @@ binary :: proc(q: ^L, e: ^Expr, n: Binary) -> Ev {
 
 // Does every path through the statement end in a `return`?
 @(private = "file")
-list_returns :: proc(body: []^Stmt) -> bool {
+list_returns :: proc(q: ^L, body: []^Stmt) -> bool {
     for s in body {
-        if stmt_returns(s) {
+        if stmt_returns(q, s) {
             return true
         }
     }
     return false
 }
 
+// Does an enum switch name every member of its enum? Then `switch_stmt` drops a `case:`
+// default arm as dead code, and `stmt_returns` must ignore that arm too.
 @(private = "file")
-stmt_returns :: proc(s: ^Stmt) -> bool {
+enum_switch_exhaustive :: proc(q: ^L, n: Switch_Stmt) -> bool {
+    if n.subject.type.kind != .Enum {
+        return false
+    }
+    ed := find_enum(q.m, n.subject.type.name)
+    covered := make(map[i128]bool)
+    defer delete(covered)
+    for sc in n.cases {
+        for v in sc.values {
+            covered[v] = true
+        }
+    }
+    for mem in ed.members {
+        if !covered[mem.value] {
+            return false
+        }
+    }
+    return true
+}
+
+@(private = "file")
+stmt_returns :: proc(q: ^L, s: ^Stmt) -> bool {
     switch n in s.node {
     case Return_Stmt:
         return true
     case If_Stmt:
-        return list_returns(n.then_body) && list_returns(n.else_body)
+        return list_returns(q, n.then_body) && list_returns(q, n.else_body)
     case Switch_Stmt:
+        exhaustive := enum_switch_exhaustive(q, n)
+        arms := 0
         for sc in n.cases {
-            if !list_returns(sc.body) {
+            if sc.is_default && exhaustive {
+                continue
+            }
+            arms += 1
+            if !list_returns(q, sc.body) {
                 return false
             }
         }
-        return len(n.cases) > 0
+        return arms > 0
     case Block:
-        return list_returns(n.body)
-    case Local_Decl, Assign, Update_Call:
+        return list_returns(q, n.body)
+    case Local_Decl, Assign, Update_Call, Call_Stmt, For_Loop_Stmt, Break_Stmt, Continue_Stmt, Borrow_Call, Borrow_Writeback:
     }
     return false
 }
@@ -769,7 +795,7 @@ stmts :: proc(q: ^L, body: []^Stmt) -> int {
     before := strings.builder_len(q.b)
     for s in body {
         stmt(q, s)
-        if stmt_returns(s) {
+        if stmt_returns(q, s) {
             break
         }
     }
@@ -802,7 +828,7 @@ stmt :: proc(q: ^L, s: ^Stmt) {
     case Assign:
         v := bound(q, expr(q, n.value))
         base := q.svar if n.target.root == .State else local_name(q, n.target.local)
-        w(q, "%s := %s", base, update_path(base, n.target.path, v))
+        w(q, "%s := %s", base, update_path(base, place_field_names(n.target), v))
     case If_Stmt:
         c := bound(q, expr(q, n.cond))
         w(q, "if %s then", c)
@@ -856,6 +882,8 @@ stmt :: proc(q: ^L, s: ^Stmt) {
         }
     case Block:
         stmts(q, n.body)
+    case Call_Stmt, For_Loop_Stmt, Break_Stmt, Continue_Stmt, Borrow_Call, Borrow_Writeback:
+        l_diag(q, .E_INTERNAL, s.span, "advanced statement reached the Lean emitter")
     }
 }
 
@@ -863,19 +891,7 @@ stmt :: proc(q: ^L, s: ^Stmt) {
 switch_stmt :: proc(q: ^L, n: Switch_Stmt) {
     subject := bound(q, expr(q, n.subject))
     if n.subject.type.kind == .Enum {
-        ed := find_enum(q.m, n.subject.type.name)
-        covered := make(map[i128]bool)
-        for sc in n.cases {
-            for v in sc.values {
-                covered[v] = true
-            }
-        }
-        all_covered := true
-        for mem in ed.members {
-            if !covered[mem.value] {
-                all_covered = false
-            }
-        }
+        all_covered := enum_switch_exhaustive(q, n)
         wr(q, fmt.aprintf("match %s with", subject))
         for sc in n.cases {
             if sc.is_default {
@@ -981,32 +997,19 @@ emit_proc :: proc(q: ^L, p: ^Proc_Decl) {
     for i in 0 ..< p.param_count {
         q.declared[i] = true
     }
-    used_names := make(map[string]bool)
-    for _, tn in q.ltype {
-        used_names[tn] = true // a local must not hide a type that a constructor path starts with
-    }
-    used_names[q.ns] = true // nor the namespace
+    used_names := lean_reserved_locals(q.ltype, q.ns)
     q.svar = ""
     if p.kind == .State_Update {
-        q.svar = lval(p.state_name)
-        used_names[q.svar] = true
+        q.svar = lean_state_name(&used_names, p.state_name)
     }
     params := make([dynamic]string)
     if p.kind == .State_Update {
         append(&params, fmt.aprintf("(%s : %s)", q.svar, q.ltype[p.state_type]))
     }
     for loc, i in p.locals {
-        name := lval(loc.name)
-        // a taken name gets a suffix, and the suffixed name is looked up in turn (`a_3` may be a parameter)
-        suffix := loc.id
-        for used_names[name] {
-            name = suffixed(lval(loc.name), suffix)
-            suffix += 1
-        }
-        used_names[name] = true
-        q.lnames[i] = name
+        q.lnames[i] = lean_local_name(&used_names, loc.name, loc.id)
         if i < p.param_count {
-            append(&params, fmt.aprintf("(%s : %s)", name, ty(q, loc.type)))
+            append(&params, fmt.aprintf("(%s : %s)", q.lnames[i], ty(q, loc.type)))
         }
     }
 
@@ -1017,7 +1020,7 @@ emit_proc :: proc(q: ^L, p: ^Proc_Decl) {
         w(q, "let mut %s := %s", q.svar, q.svar)
     }
     stmts(q, p.body)
-    if !list_returns(p.body) {
+    if !list_returns(q, p.body) {
         if p.kind == .State_Update {
             if p.has_result {
                 l_diag(q, .E_MISSING_RETURN, p.span, "procedure %s has a path without a result", p.name)
@@ -1108,6 +1111,20 @@ extract_lean :: proc(m: ^Module, opts: Lean_Options, allocator := context.alloca
     if !module_ok(m) {
         return "", m.diags[:], false
     }
+    if gate := backend_gate(m, "Lean"); len(gate) > 0 {
+        return "", gate, false
+    }
+    if module_is_advanced(m) {
+        // arrays, slices, loops, recursion, borrows: see emit_lean_adv.odin (the core path below is unchanged)
+        text, diags, ok = extract_lean_advanced(m, opts, allocator)
+        if ok && faulty_out != nil {
+            faulty_out^ = make(map[string]bool)
+            for &p in m.procs {
+                faulty_out^[p.name] = true // every advanced procedure returns an Except
+            }
+        }
+        return
+    }
     q := new(L)
     q.m = m
     q.ns = opts.module_name if opts.module_name != "" else lean_module_name(m.package_name)
@@ -1150,10 +1167,10 @@ extract_lean :: proc(m: ^Module, opts: Lean_Options, allocator := context.alloca
         }
     }
     for &c in m.consts {
-        claim(q, decl_name(q, c.name), fmt.aprintf("constant %s", c.name), c.span)
+        claim(q, decl_name(q.ltype, c.name), fmt.aprintf("constant %s", c.name), c.span)
     }
     for &p in m.procs {
-        n := decl_name(q, p.name)
+        n := decl_name(q.ltype, p.name)
         q.lproc[p.name] = n
         claim(q, n, fmt.aprintf("procedure %s", p.name), p.span)
         claim(q, fmt.aprintf("%s_no_fault", n), fmt.aprintf("the obligation of %s", p.name), p.span)
@@ -1190,7 +1207,7 @@ extract_lean :: proc(m: ^Module, opts: Lean_Options, allocator := context.alloca
         w(q, "")
     }
     for &c in m.consts {
-        name := decl_name(q, c.name)
+        name := decl_name(q.ltype, c.name)
         #partial switch c.type.kind {
         case .Bool:
             w(q, "def %s : Bool := %s", name, "true" if c.value != 0 else "false")
@@ -1340,4 +1357,34 @@ emit_lean_helpers :: proc(q: ^L) {
 // Compare an existing extraction with a fresh one.
 check_lean_text :: proc(existing, fresh_text: string) -> Quint_Check {
     return check_extraction_text(existing, fresh_text, lean_header_prefix, "--")
+}
+
+// Shared by core and advanced lowering. Keep suffixes inside quoted names.
+lean_reserved_locals :: proc(types: map[string]string, ns: string) -> map[string]bool {
+    used := make(map[string]bool)
+    used[ns] = true
+    for _, tn in types { used[tn] = true }
+    return used
+}
+
+lean_state_name :: proc(used: ^map[string]bool, raw: string) -> string {
+    name := lval(raw)
+    if name in used^ {
+        base := strings.concatenate({name, "_state"})
+        if strings.has_suffix(name, "»") {
+            base = strings.concatenate({strings.trim_suffix(name, "»"), "_state»"})
+        }
+        name = base
+        for n := 2; (name in used^); n += 1 { name = suffixed(base, n) }
+    }
+    used^[name] = true
+    return name
+}
+
+lean_local_name :: proc(used: ^map[string]bool, raw: string, id: int) -> string {
+    base := lval(raw)
+    name := base
+    for n := id; (name in used^); n += 1 { name = suffixed(base, n) }
+    used^[name] = true
+    return name
 }

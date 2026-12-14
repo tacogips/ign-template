@@ -97,6 +97,8 @@ def main(argv):
         if not out_file:
             fail("exports needs OUT.json")
         r = run_audit(file, mode)
+        if r["problems"]:
+            fail("export audit failed:\n  " + "\n  ".join(r["problems"]))
         with open(out_file, "w", encoding="utf-8") as f:
             f.write(json.dumps(r["exports"], indent=2, ensure_ascii=False) + "\n")
     else:

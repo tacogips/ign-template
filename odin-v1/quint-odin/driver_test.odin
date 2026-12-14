@@ -179,3 +179,11 @@ test_check_helpers_are_order_rules_correct :: proc(t: ^testing.T) {
     testing.expect(t, !check_field(&diffs, "f", 1, 2))
     testing.expect_value(t, len(diffs), 4)
 }
+
+@(test)
+test_duplicate_expected_set :: proc(t: ^testing.T) {
+    diffs: [dynamic]Field_Diff
+    defer delete(diffs)
+    testing.expect(t, !check_set(&diffs, "tags", []int{1, 1}, []int{1, 2}))
+    testing.expect(t, !value_equal(Set{true, true}, Set{true, false}))
+}

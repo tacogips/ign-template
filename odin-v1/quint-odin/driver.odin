@@ -115,7 +115,7 @@ check_field :: proc(diffs: ^[dynamic]Field_Diff, field: string, expected, actual
 }
 
 // Order-insensitive comparison for Quint sets and maps (both are unordered in ITF).
-// expected must not contain duplicates (the ITF decoder guarantees that).
+// Check both directions even for manually constructed expectations.
 check_set :: proc(diffs: ^[dynamic]Field_Diff, field: string, expected, actual: []$T) -> bool
     where intrinsics.type_is_comparable(T) {
     equal := len(expected) == len(actual)
@@ -123,6 +123,13 @@ check_set :: proc(diffs: ^[dynamic]Field_Diff, field: string, expected, actual: 
         for e in expected {
             found := false
             for a in actual { if a == e { found = true; break } }
+            if !found { equal = false; break }
+        }
+    }
+    if equal {
+        for a in actual {
+            found := false
+            for e in expected { if a == e { found = true; break } }
             if !found { equal = false; break }
         }
     }
@@ -268,7 +275,7 @@ replay_file :: proc(d: Driver($S, $E, $A), path: string, f: ^Failure) -> bool {
     return replay_trace(d, &tr, path, f)
 }
 
-// Prints a failure in the format shrink.mjs parses; the first line is
+// Prints a failure in the format shrink.py parses; the first line is
 // "<path> step <n> action <name> kind <KIND>".
 print_failure :: proc(f: Failure, runner: string) {
     fmt.eprintfln("%s step %d action %s kind %s", f.path, f.step, f.action_name, failure_kind_name(f.kind))
@@ -312,12 +319,12 @@ run_cli :: proc(d: Driver($S, $E, $A)) -> int {
 
     suite := Suite(S, E, A){driver = d, traces = os.args[1:]}
     res := run_suite(suite, os.args[0])
-    if res.failed > 0 { return 1 }
     if len(track.allocation_map) > 0 || len(track.bad_free_array) > 0 {
         fmt.eprintfln("memory error: %d leaked allocations, %d bad frees", len(track.allocation_map), len(track.bad_free_array))
         for _, entry in track.allocation_map { fmt.eprintfln("  leak %d bytes at %v", entry.size, entry.location) }
         return 3
     }
+    if res.failed > 0 { return 1 }
     fmt.printfln("Replayed %d traces (%s) leaks=0 bad_frees=0", res.passed, d.name)
     return 0
 }

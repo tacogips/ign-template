@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Schema-driven Odin code generator for Quint models (Python port of codegen.py).
+"""Schema-driven Odin code generator for Quint models.
 
   codegen.py generate MANIFEST   write <prefix>_types.gen.odin and <prefix>_adapter.gen.odin
   codegen.py check    MANIFEST   fail if the checked-in files differ from fresh output
@@ -27,6 +27,7 @@ import json
 import os
 import re
 import subprocess
+import tempfile
 import sys
 
 KEYWORDS = set(
@@ -69,19 +70,17 @@ def locale_key(s):
 
 def typecheck(spec):
     os.makedirs(".raven", exist_ok=True)
-    base = os.path.basename(spec)
-    if base.endswith(".qnt"):
-        base = base[: -len(".qnt")]
-    out = f".raven/{base}.typechecked.json"
-    try:
-        r = subprocess.run(["quint", "typecheck", spec, "--out", out], capture_output=True, text=True)
-        status = r.returncode
-    except OSError:
-        status = None
-    if status != 0:
-        die(f"quint typecheck {spec} failed (status {'null' if status is None else status}); run `quint typecheck {spec}` for details")
-    with open(out, encoding="utf-8") as fh:
-        ir = json.load(fh)
+    with tempfile.TemporaryDirectory(prefix="typecheck.", dir=".raven") as work:
+        out = os.path.join(work, "result.json")
+        try:
+            r = subprocess.run(["quint", "typecheck", spec, "--out", out], capture_output=True, text=True)
+            status = r.returncode
+        except OSError:
+            status = None
+        if status != 0:
+            die(f"quint typecheck {spec} failed (status {'null' if status is None else status}); run `quint typecheck {spec}` for details")
+        with open(out, encoding="utf-8") as fh:
+            ir = json.load(fh)
     if ir.get("errors"):
         die(f"typecheck errors in {spec}: {jstr(ir['errors'])}")
     return ir
@@ -325,6 +324,8 @@ def generate(manifest_path):
         ident(name, "type name")
         # Synthesized names (Rec_N, Tuple_N) and the generated Expected type must not
         # collide with user types.
+        if name == "Action" and isinstance(action, dict) and "vars" in action:
+            die('type name "Action" collides with the generated multi-variable Action record')
         if RESERVED_RE.fullmatch(name) or name == "Expected":
             die(
                 f'type name "{name}" is reserved for generated types (collision with synthesized Rec_N/Tuple_N/Expected names); rename it in the Quint spec'

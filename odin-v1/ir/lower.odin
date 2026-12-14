@@ -113,7 +113,7 @@ is_const_expr :: proc(e: ^Expr) -> bool {
             }
         }
         return true
-    case Local_Ref, State_Read, Field_Read, Call, Struct_Lit:
+    case Local_Ref, State_Read, Field_Read, Call, Struct_Lit, Index_Read, Slice_Expr, Len_Expr, Array_Lit:
         return false
     }
     return false
@@ -202,7 +202,17 @@ zero_value :: proc(c: ^Ctx, t: Type, span: Source_Span) -> ^Expr {
             }
             fields[i] = Field_Init{f.name, v}
         }
-        return new_expr(c, span, t, Struct_Lit{fields})
+        return new_expr(c, span, t, Struct_Lit{fields = fields})
+    case .Array:
+        elems := make([]^Expr, t.array_len)
+        for i in 0 ..< t.array_len {
+            v := zero_value(c, t.elem^, span)
+            if is_invalid(v) {
+                return v
+            }
+            elems[i] = v
+        }
+        return new_expr(c, span, t, Array_Lit{elems})
     }
     return invalid_expr(c, span)
 }
@@ -232,7 +242,7 @@ pop_scope :: proc(c: ^Ctx) {
 declare_local :: proc(c: ^Ctx, at: ^ast.Node, name: string, type: Type) -> int {
     pd := &c.m.procs[c.fn.pi]
     id := len(pd.locals)
-    append(&pd.locals, Local{id, name, type, false})
+    append(&pd.locals, Local{id, name, type, false, false})
     if name != "_" {
         scope := &c.fn.scopes[len(c.fn.scopes) - 1]
         if is_reserved_name(name) {
@@ -307,7 +317,24 @@ lower_expr :: proc(c: ^Ctx, e: ^ast.Expr, hint: Type) -> ^Expr {
         if is_state_ident(c, n.expr) {
             return state_expr(c, sp)
         }
+        if _, is_ptr := ptr_local_ident(c, n.expr); is_ptr {
+            return lower_base_expr(c, n.expr)
+        }
+        if c.advanced && failed_local_ident(c, n.expr) {
+            return invalid_expr(c, sp)
+        }
         diag(c, .E_RAW_POINTER, sp, "dereferencing pointers is not supported (only `s^` on the state parameter)")
+        return invalid_expr(c, sp)
+    case ^ast.Poly_Type:
+        // `$N` written where a value is expected (a constant argument of a parametric type)
+        if c.subst != nil && n.specialization == nil {
+            if id, is_id := ast.unparen_expr(n.type).derived_expr.(^ast.Ident); is_id {
+                if item, found := subst_find(c.subst, id.name); found {
+                    return subst_value_expr(c, item, id.name, sp)
+                }
+            }
+        }
+        diag(c, .E_POLYMORPHIC, sp, "polymorphic parameters are not supported here")
         return invalid_expr(c, sp)
     case ^ast.Implicit_Selector_Expr:
         if hint.kind != .Enum {
@@ -337,9 +364,17 @@ lower_expr :: proc(c: ^Ctx, e: ^ast.Expr, hint: Type) -> ^Expr {
         }
     case ^ast.Proc_Lit:
         diag(c, .E_PROC_VALUE, sp, "procedure literals are not supported")
-    case ^ast.Index_Expr, ^ast.Matrix_Index_Expr:
+    case ^ast.Index_Expr:
+        if c.advanced {
+            return lower_index(c, n, sp)
+        }
+        diag(c, .E_ARRAY, sp, "indexing is not supported")
+    case ^ast.Matrix_Index_Expr:
         diag(c, .E_ARRAY, sp, "indexing is not supported")
     case ^ast.Slice_Expr:
+        if c.advanced {
+            return lower_slice_expr(c, n, sp)
+        }
         diag(c, .E_SLICE, sp, "slicing is not supported")
     case ^ast.Ternary_If_Expr, ^ast.Ternary_When_Expr:
         diag(c, .E_UNSUPPORTED_SYNTAX, sp, "ternary expressions are not supported; use if/else")
@@ -351,7 +386,7 @@ lower_expr :: proc(c: ^Ctx, e: ^ast.Expr, hint: Type) -> ^Expr {
         diag(c, .E_UNION, sp, "type assertions are not supported")
     case ^ast.Bad_Expr, ^ast.Undef, ^ast.Basic_Directive, ^ast.Ellipsis, ^ast.Tag_Expr, ^ast.Paren_Expr,
          ^ast.Selector_Call_Expr, ^ast.Field_Value, ^ast.Proc_Group, ^ast.Typeid_Type, ^ast.Helper_Type,
-         ^ast.Distinct_Type, ^ast.Poly_Type, ^ast.Proc_Type, ^ast.Pointer_Type, ^ast.Multi_Pointer_Type, ^ast.Array_Type,
+         ^ast.Distinct_Type, ^ast.Proc_Type, ^ast.Pointer_Type, ^ast.Multi_Pointer_Type, ^ast.Array_Type,
          ^ast.Dynamic_Array_Type, ^ast.Fixed_Capacity_Dynamic_Array_Type, ^ast.Struct_Type, ^ast.Union_Type, ^ast.Enum_Type,
          ^ast.Bit_Set_Type, ^ast.Map_Type, ^ast.Relative_Type, ^ast.Matrix_Type, ^ast.Bit_Field_Type, ^ast.Asm_Template,
          ^ast.Asm_Register, ^ast.Asm_Label, ^ast.Asm_Memory_Operand, ^ast.Asm_Register_Group:
@@ -380,8 +415,18 @@ lower_ident :: proc(c: ^Ctx, n: ^ast.Ident, sp: Source_Span) -> ^Expr {
                     "the state pointer '%s' may only appear as `%s.field`, `%s^` or as the state argument of a state-update call", iname, iname, iname)
                 return invalid_expr(c, sp)
             }
+            if c.fn.ptrs[id] {
+                diag(c, .E_BORROW_ALIAS, sp,
+                    "'%s' is a pointer: it can only be dereferenced (`%s^`, `%s.field`) or passed to a pointer parameter; copying it would alias the place", iname, iname, iname)
+                return invalid_expr(c, sp)
+            }
             l := c.m.procs[c.fn.pi].locals[id]
             return new_expr(c, sp, l.type, Local_Ref{id, iname})
+        }
+    }
+    if c.subst != nil {
+        if item, found := subst_find(c.subst, iname); found {
+            return subst_value_expr(c, item, iname, sp)
         }
     }
     if entry, found := c.by_name[iname]; found {
@@ -436,7 +481,7 @@ lower_selector :: proc(c: ^Ctx, n: ^ast.Selector_Expr, sp: Source_Span) -> ^Expr
     if is_state_ident(c, n.expr) {
         base = state_expr(c, node_span(c, n.expr))
     } else {
-        base = lower_expr(c, n.expr, Type{})
+        base = lower_base_expr(c, n.expr)
     }
     if is_invalid(base) {
         return base
@@ -667,6 +712,10 @@ build_binary :: proc(c: ^Ctx, op: Binary_Op, l_in, r_in: ^Expr, sp: Source_Span,
         }
         return new_expr(c, sp, type_bool(), Binary{op = op, left = l, right = r})
     case .Eq, .Ne:
+        if t.kind == .Array || t.kind == .Slice {
+            diag(c, .E_TYPE_MISMATCH, sp, "array and slice comparison is not supported; compare elements")
+            return invalid_expr(c, sp)
+        }
         if t.kind == .Struct {
             diag(c, .E_TYPE_MISMATCH, sp, "struct comparison is not supported; compare fields")
             return invalid_expr(c, sp)
@@ -718,6 +767,11 @@ lower_cast :: proc(c: ^Ctx, target: Type, operand: ^ast.Expr, sp: Source_Span) -
         diag(c, .E_TYPE_MISMATCH, sp, "only conversions to fixed-width integer types are supported")
         return invalid_expr(c, sp)
     }
+    if c.advanced {
+        if arg, is_len := len_call_arg(c, operand); is_len {
+            return lower_len(c, target, arg, sp)
+        }
+    }
     v := lower_expr(c, operand, Type{})
     if is_invalid(v) {
         return v
@@ -743,6 +797,11 @@ lower_call :: proc(c: ^Ctx, ce: ^ast.Call_Expr, hint: Type, sp: Source_Span) -> 
     callee := ast.unparen_expr(ce.expr)
     id, is_id := callee.derived_expr.(^ast.Ident)
     if !is_id {
+        if c.advanced && is_spec_call(c, ce) {
+            diag(c, .E_SPEC_PLACEMENT, sp,
+                "spec annotations are only allowed as the leading statements of a `for` loop body or a procedure body")
+            return invalid_expr(c, sp)
+        }
         diag(c, .E_UNKNOWN_CALL, sp, "only direct calls of procedures in this package are supported")
         return invalid_expr(c, sp)
     }
@@ -751,6 +810,23 @@ lower_call :: proc(c: ^Ctx, ce: ^ast.Call_Expr, hint: Type, sp: Source_Span) -> 
         return invalid_expr(c, sp)
     }
     name := intern(c, id.name)
+    if c.subst != nil {
+        // `T(x)` where T is bound to an integer type
+        if item, found := subst_find(c.subst, name); found && item.bound && item.arg.is_type {
+            if item.arg.type.kind != .Int || len(ce.args) != 1 {
+                diag(c, .E_TYPE_MISMATCH, sp, "'%s' (%s) is not a conversion to a fixed-width integer", name, type_string(item.arg.type))
+                return invalid_expr(c, sp)
+            }
+            return lower_cast(c, item.arg.type, ce.args[0], sp)
+        }
+    }
+    if entry, found := c.by_name[name]; found && entry.kind == .Generic_Proc {
+        inst, fce := instantiate_call(c, entry, ce, sp)
+        if inst == nil {
+            return invalid_expr(c, sp)
+        }
+        return lower_pure_call(c, fce, inst, sp)
+    }
     if entry, found := c.by_name[name]; found && entry.kind == .Proc {
         return lower_pure_call(c, ce, entry, sp)
     }
@@ -760,6 +836,22 @@ lower_call :: proc(c: ^Ctx, ce: ^ast.Call_Expr, hint: Type, sp: Source_Span) -> 
             return invalid_expr(c, sp)
         }
         return lower_cast(c, type_int(k), ce.args[0], sp)
+    }
+    if c.advanced && id.name == "len" {
+        diag(c, .E_PLATFORM_INT, sp,
+            "`len` returns the platform-dependent `int`; write an explicit conversion such as u32(len(xs))")
+        return invalid_expr(c, sp)
+    }
+    if c.advanced && (id.name == "min" || id.name == "max") && len(ce.args) == 1 {
+        // `max(u32)` / `min(i16)`: the extreme value of a fixed-width integer type
+        if tid, is_id := ast.unparen_expr(ce.args[0]).derived_expr.(^ast.Ident); is_id {
+            if _, shadowed := c.by_name[intern(c, tid.name)]; !shadowed {
+                if k, is_int := int_kind_from_name(tid.name); is_int {
+                    v := int_max(k) if id.name == "max" else int_min(k)
+                    return new_expr(c, sp, type_int(k), Int_Lit{v})
+                }
+            }
+        }
     }
     switch id.name {
     case "min":
@@ -816,6 +908,11 @@ lower_pure_call :: proc(c: ^Ctx, ce: ^ast.Call_Expr, entry: ^Entry, sp: Source_S
     if pd.kind == .State_Update {
         diag(c, .E_STATE_CALL_POSITION, sp,
             "state-update procedure '%s' may only be called as a statement, `x := call(s, ...)`, `x = call(s, ...)` or `return call(s, ...)`", pd.name)
+        return invalid_expr(c, sp)
+    }
+    if has_mut_ptr(pd) {
+        diag(c, .E_STATE_CALL_POSITION, sp,
+            "'%s' takes a pointer parameter and may only be called as a statement, `x := call(..)`, `x = call(..)`, `_ = call(..)`, `return call(..)` or as an `if` condition", pd.name)
         return invalid_expr(c, sp)
     }
     args, ok := lower_args(c, ce.args, pd, ce)
@@ -897,12 +994,16 @@ lower_comp_lit :: proc(c: ^Ctx, n: ^ast.Comp_Lit, hint: Type, sp: Source_Span) -
         }
         t = rt
     }
+    if t.kind == .Array && c.advanced {
+        return lower_array_lit(c, n, t, sp)
+    }
     if t.kind != .Struct {
         diag(c, .E_TYPE_MISMATCH, sp, "a composite literal needs a struct type")
         return invalid_expr(c, sp)
     }
     sd := find_struct(c.m, t.name)
     vals := make([]^Expr, len(sd.fields))
+    src_order := make([dynamic]int, 0, len(sd.fields))
     ok := true
     for el, i in n.elems {
         idx := i
@@ -937,9 +1038,26 @@ lower_comp_lit :: proc(c: ^Ctx, n: ^ast.Comp_Lit, hint: Type, sp: Source_Span) -
             ok = false
         }
         vals[idx] = v
+        append(&src_order, idx)
     }
     if !ok {
         return invalid_expr(c, sp)
+    }
+    // Odin evaluates the values in source order; the IR keeps declaration order plus the evaluation order when it differs
+    order: []int
+    in_decl_order := true
+    for k in 1 ..< len(src_order) {
+        in_decl_order &&= src_order[k - 1] < src_order[k]
+    }
+    if !in_decl_order {
+        ord := make([dynamic]int, 0, len(sd.fields))
+        append(&ord, ..src_order[:])
+        for i in 0 ..< len(sd.fields) {
+            if vals[i] == nil {
+                append(&ord, i)
+            }
+        }
+        order = ord[:]
     }
     fields := make([]Field_Init, len(sd.fields))
     for f, i in sd.fields {
@@ -952,7 +1070,7 @@ lower_comp_lit :: proc(c: ^Ctx, n: ^ast.Comp_Lit, hint: Type, sp: Source_Span) -
         }
         fields[i] = Field_Init{f.name, v}
     }
-    return new_expr(c, sp, t, Struct_Lit{fields})
+    return new_expr(c, sp, t, Struct_Lit{fields, order})
 }
 
 // ---------------------------------------------------------------- statements
@@ -965,10 +1083,14 @@ lower_proc_body :: proc(c: ^Ctx, e: ^Entry) {
     fn.mode = pd.mode
     fn.state_name = pd.state_name
     append(&fn.scopes, make(map[string]int))
+    fn.ptrs = make(map[int]bool)
     for i in 0 ..< pd.param_count {
         l := pd.locals[i]
         if l.name != "_" {
             fn.scopes[0][l.name] = l.id
+        }
+        if i < len(pd.param_modes) && pd.param_modes[i] == .Mut_Ptr {
+            fn.ptrs[i] = true
         }
     }
     if pd.kind == .State_Update {
@@ -984,10 +1106,20 @@ lower_proc_body :: proc(c: ^Ctx, e: ^Entry) {
     }
     out: [dynamic]^Stmt
     errors_before := len(c.m.diags)
-    lower_stmts(c, body_block.stmts, &out)
+    suppressed_before := c.suppressed
+    stmts := body_block.stmts
+    if c.advanced {
+        // leading `spec.decreases(m)` / `spec.bound(D)`: the measure of a recursive procedure
+        rest, h := parse_loop_header(c, stmts, true, false)
+        pd.decreases = h.decreases
+        pd.rec_bound = h.bound
+        pd.spec_span = h.measure_span
+        stmts = rest
+    }
+    lower_stmts(c, stmts, &out)
     pd.body = out[:]
     // after another error in the body a statement may be missing; do not pile on
-    if pd.has_result && len(c.m.diags) == errors_before && !stmts_always_return(pd.body) {
+    if pd.has_result && len(c.m.diags) == errors_before && c.suppressed == suppressed_before && !stmts_always_return(pd.body) {
         diag_node(c, .E_MISSING_RETURN, e.vd.names[0], "procedure '%s' does not return a value on every path", pd.name)
     }
 }
@@ -1029,10 +1161,21 @@ update_call_of :: proc(c: ^Ctx, e: ^ast.Expr) -> (ce: ^ast.Call_Expr, entry: ^En
         return nil, nil, false
     }
     ent, found := c.by_name[intern(c, id.name)]
+    if found && ent.kind == .Generic_Proc {
+        // a generic state-update procedure: instantiate, then continue as for an ordinary one
+        if ent.failed || !generic_has_ptr(ent) {
+            return nil, nil, false
+        }
+        inst, fce := instantiate_call(c, ent, call, node_span(c, call))
+        if inst == nil {
+            return nil, nil, false
+        }
+        return fce, inst, true
+    }
     if !found || ent.kind != .Proc || ent.failed || ent.proc_index < 0 {
         return nil, nil, false
     }
-    if c.m.procs[ent.proc_index].kind != .State_Update {
+    if cpd := &c.m.procs[ent.proc_index]; cpd.kind != .State_Update && !(c.advanced && has_mut_ptr(cpd)) {
         return nil, nil, false
     }
     return call, ent, true
@@ -1049,6 +1192,10 @@ rooted_at_state :: proc(c: ^Ctx, e: ^ast.Expr) -> bool {
             x = ast.unparen_expr(n.expr)
         case ^ast.Selector_Expr:
             x = ast.unparen_expr(n.expr)
+        case ^ast.Index_Expr:
+            x = ast.unparen_expr(n.expr)
+        case ^ast.Slice_Expr:
+            x = ast.unparen_expr(n.expr)
         case ^ast.Ident:
             return is_state_ident(c, n)
         case:
@@ -1057,55 +1204,7 @@ rooted_at_state :: proc(c: ^Ctx, e: ^ast.Expr) -> bool {
     }
 }
 
-// Validate and lower the arguments of an update call. Must run before the
-// destination local is declared: the arguments are evaluated in the scope
-// that existed before the declaration (`x := call(s, x)` reads the old x).
-lower_update_args :: proc(c: ^Ctx, ce: ^ast.Call_Expr, entry: ^Entry) -> (args: []^Expr, ok: bool) {
-    sp := node_span(c, ce)
-    pd := &c.m.procs[entry.proc_index]
-    cur := &c.m.procs[c.fn.pi]
-    if cur.kind != .State_Update {
-        diag(c, .E_STATE_CALL_POSITION, sp, "'%s' updates state and can only be called from a state-update procedure", pd.name)
-        return nil, false
-    }
-    if pd.state_type != cur.state_type {
-        diag(c, .E_TYPE_MISMATCH, sp, "'%s' updates %s but the current state is %s", pd.name, pd.state_type, cur.state_type)
-        return nil, false
-    }
-    if len(ce.args) == 0 || !is_state_ident(c, ce.args[0]) {
-        diag(c, .E_STATE_ALIAS, sp, "the first argument of '%s' must be the state parameter '%s'", pd.name, cur.state_name)
-        return nil, false
-    }
-    twice := false
-    for a in ce.args[1:] {
-        if is_state_ident(c, a) {
-            diag_node(c, .E_STATE_TWICE, a, "the state pointer is passed more than once")
-            twice = true
-        }
-    }
-    if twice {
-        return nil, false
-    }
-    args, ok = lower_args(c, ce.args[1:], pd, ce)
-    if !ok {
-        return nil, false
-    }
-    for a, i in args {
-        if a.type.kind == .Struct && rooted_at_state(c, ce.args[1 + i]) {
-            diag_node(c, .E_STATE_ALIAS, ce.args[1 + i],
-                "a struct read from the state cannot be passed to a state-update call (native Odin may pass it by reference); copy it into a local first")
-            return nil, false
-        }
-    }
-    return args, true
-}
-
-emit_update_call :: proc(c: ^Ctx, ce: ^ast.Call_Expr, entry: ^Entry, args: []^Expr, dest: int, out: ^[dynamic]^Stmt) {
-    sp := node_span(c, ce)
-    pd := &c.m.procs[entry.proc_index]
-    record_callee(c, pd.name, sp)
-    push_stmt(out, sp, Update_Call{pd.name, args, dest})
-}
+// (lower_update_args and emit_update_call: borrow_lower.odin)
 
 lower_update_call :: proc(c: ^Ctx, ce: ^ast.Call_Expr, entry: ^Entry, dest: int, out: ^[dynamic]^Stmt) {
     args, ok := lower_update_args(c, ce, entry)
@@ -1125,6 +1224,9 @@ lower_stmt :: proc(c: ^Ctx, s: ^ast.Stmt, out: ^[dynamic]^Stmt) {
     case ^ast.If_Stmt:
         if n.init != nil || n.label != nil {
             diag(c, .E_UNSUPPORTED_SYNTAX, sp, "if with an init statement or label is not supported")
+            return
+        }
+        if c.advanced && lower_if_stateful_cond(c, n, out, sp) {
             return
         }
         cond := lower_expr(c, n.cond, type_bool())
@@ -1148,6 +1250,9 @@ lower_stmt :: proc(c: ^Ctx, s: ^ast.Stmt, out: ^[dynamic]^Stmt) {
             lower_update_call(c, ce, entry, -1, out)
             return
         }
+        if c.advanced && lower_call_stmt(c, n.expr, out, sp) {
+            return
+        }
         before := len(c.m.diags)
         _ = lower_expr(c, n.expr, Type{})
         if len(c.m.diags) == before {
@@ -1156,7 +1261,19 @@ lower_stmt :: proc(c: ^Ctx, s: ^ast.Stmt, out: ^[dynamic]^Stmt) {
     case ^ast.Block_Stmt:
         body := lower_scoped(c, s)
         push_stmt(out, sp, Block{body})
-    case ^ast.For_Stmt, ^ast.Range_Stmt, ^ast.Unroll_Range_Stmt:
+    case ^ast.For_Stmt:
+        if c.advanced {
+            lower_for(c, n, out, sp)
+            return
+        }
+        diag(c, .E_LOOP, sp, "loops are not supported (no unbounded iteration in the verified fragment)")
+    case ^ast.Range_Stmt:
+        if c.advanced {
+            lower_range(c, n, out, sp)
+            return
+        }
+        diag(c, .E_LOOP, sp, "loops are not supported (no unbounded iteration in the verified fragment)")
+    case ^ast.Unroll_Range_Stmt:
         diag(c, .E_LOOP, sp, "loops are not supported (no unbounded iteration in the verified fragment)")
     case ^ast.Defer_Stmt:
         diag(c, .E_DEFER, sp, "`defer` is not supported")
@@ -1165,7 +1282,11 @@ lower_stmt :: proc(c: ^Ctx, s: ^ast.Stmt, out: ^[dynamic]^Stmt) {
     case ^ast.When_Stmt:
         diag(c, .E_WHEN, sp, "`when` is not supported")
     case ^ast.Branch_Stmt:
-        diag(c, .E_BRANCH, sp, "`%s` is not supported (switch cases do not fall through and there are no loops)", n.tok.text)
+        if c.advanced {
+            lower_branch(c, n, out, sp)
+            return
+        }
+        diag(c, .E_BRANCH, sp, "`%s` is not supported (switch cases do not fall through; loops have no break/continue)", n.tok.text)
     case ^ast.Type_Switch_Stmt:
         diag(c, .E_UNION, sp, "type switches (unions) are not supported")
     case ^ast.Import_Decl:
@@ -1204,6 +1325,9 @@ lower_local_decl :: proc(c: ^Ctx, n: ^ast.Value_Decl, out: ^[dynamic]^Stmt, sp: 
         diag(c, .E_UNSUPPORTED_SYNTAX, sp, "declare one local per statement")
         return
     }
+    if lower_borrow_decl(c, n, out, sp) {
+        return
+    }
     id, is_id := n.names[0].derived_expr.(^ast.Ident)
     if !is_id || id.name == "_" {
         diag(c, .E_UNSUPPORTED_SYNTAX, sp, "unsupported local name")
@@ -1213,12 +1337,21 @@ lower_local_decl :: proc(c: ^Ctx, n: ^ast.Value_Decl, out: ^[dynamic]^Stmt, sp: 
     decl_t := Type{}
     has_type := n.type != nil
     if has_type {
-        t, ok := resolve_type(c, n.type, .Local)
+        t, ok := resolve_type(c, n.type, .Decl if c.advanced else .Local)
         if !ok {
             declare_local(c, n.names[0], name, Type{})
             return
         }
         decl_t = t
+        if t.kind == .Slice {
+            if len(n.values) == 0 {
+                diag(c, .E_BORROW_UNINIT, sp, "a slice local must be initialised; slice locals are not supported yet")
+            } else {
+                diag(c, .E_SLICE, sp, "slice locals (views) are not supported: pass the slice to a procedure or copy the array")
+            }
+            declare_local(c, n.names[0], name, Type{})
+            return
+        }
     }
     if len(n.values) == 0 {
         init := zero_value(c, decl_t, sp)
@@ -1265,6 +1398,11 @@ lower_local_decl :: proc(c: ^Ctx, n: ^ast.Value_Decl, out: ^[dynamic]^Stmt, sp: 
         declare_local(c, n.names[0], name, Type{})
         return
     }
+    if init.type.kind == .Slice {
+        diag(c, .E_SLICE, sp, "slice locals (views) are not supported: pass the slice to a procedure or copy the array")
+        declare_local(c, n.names[0], name, Type{})
+        return
+    }
     local := declare_local(c, n.names[0], name, init.type)
     push_stmt(out, sp, Local_Decl{local, init})
 }
@@ -1281,16 +1419,22 @@ place_read :: proc(c: ^Ctx, p: Place, sp: Source_Span) -> ^Expr {
         base = state_expr(c, sp)
         t = base.type
     }
-    for fname in p.path {
-        sd := find_struct(c.m, t.name)
-        idx := struct_field_index(sd, fname)
-        t = sd.fields[idx].type
-        base = new_expr(c, sp, t, Field_Read{base, fname})
+    for step in p.path {
+        switch step.kind {
+        case .Field:
+            sd := find_struct(c.m, t.name)
+            idx := struct_field_index(sd, step.field)
+            t = sd.fields[idx].type
+            base = new_expr(c, sp, t, Field_Read{base, step.field})
+        case .Index:
+            t = t.elem^
+            base = new_expr(c, sp, t, Index_Read{base, step.index, step.guards})
+        }
     }
     return base
 }
 
-lower_place :: proc(c: ^Ctx, e: ^ast.Expr) -> (p: Place, ok: bool) {
+lower_place :: proc(c: ^Ctx, e: ^ast.Expr, allow_ptr := false) -> (p: Place, ok: bool) {
     x := ast.unparen_expr(e)
     sp := node_span(c, x)
     #partial switch n in x.derived_expr {
@@ -1309,12 +1453,22 @@ lower_place :: proc(c: ^Ctx, e: ^ast.Expr) -> (p: Place, ok: bool) {
         if l.type.kind == .Invalid {
             return {}, false
         }
+        if c.fn.ptrs[id] && !allow_ptr {
+            diag(c, .E_RAW_POINTER, sp, "the address of a pointer ('%s') is not supported (no pointers to pointers)", iname)
+            return {}, false
+        }
         return Place{root = .Local, local = id, type = l.type}, true
     case ^ast.Deref_Expr:
         if is_state_ident(c, n.expr) {
             return Place{root = .State, type = Type{kind = .Struct, name = c.m.procs[c.fn.pi].state_type}}, true
         }
-        diag(c, .E_RAW_POINTER, sp, "only `s^` of the state parameter can be dereferenced")
+        if pid, is_ptr := ptr_local_ident(c, n.expr); is_ptr {
+            return Place{root = .Local, local = pid, type = c.m.procs[c.fn.pi].locals[pid].type}, true
+        }
+        if c.advanced && failed_local_ident(c, n.expr) {
+            return {}, false
+        }
+        diag(c, .E_RAW_POINTER, sp, "only `s^` of the state parameter or `p^` of a pointer can be dereferenced")
         return {}, false
     case ^ast.Selector_Expr:
         if n.op.kind != .Period {
@@ -1325,7 +1479,7 @@ lower_place :: proc(c: ^Ctx, e: ^ast.Expr) -> (p: Place, ok: bool) {
         if is_state_ident(c, n.expr) {
             base = Place{root = .State, type = Type{kind = .Struct, name = c.m.procs[c.fn.pi].state_type}}
         } else {
-            b, bok := lower_place(c, n.expr)
+            b, bok := lower_place(c, n.expr, true)
             if !bok {
                 return {}, false
             }
@@ -1341,12 +1495,38 @@ lower_place :: proc(c: ^Ctx, e: ^ast.Expr) -> (p: Place, ok: bool) {
             diag_node(c, .E_UNKNOWN_FIELD, n.field, "struct '%s' has no field '%s'", sd.name, n.field.name)
             return {}, false
         }
-        path := make([]string, len(base.path) + 1)
+        path := make([]Place_Step, len(base.path) + 1)
         copy(path, base.path)
-        path[len(base.path)] = sd.fields[idx].name
+        path[len(base.path)] = Place_Step{kind = .Field, field = sd.fields[idx].name, span = sp}
         return Place{root = base.root, local = base.local, path = path, type = sd.fields[idx].type}, true
     case ^ast.Index_Expr:
-        diag(c, .E_ARRAY, sp, "indexed assignment is not supported")
+        if !c.advanced {
+            diag(c, .E_ARRAY, sp, "indexed assignment is not supported")
+            return {}, false
+        }
+        base, bok := lower_place(c, n.expr, true)
+        if !bok {
+            return {}, false
+        }
+        if base.type.kind != .Array && base.type.kind != .Slice {
+            diag(c, .E_TYPE_MISMATCH, sp, "%s cannot be indexed", type_string(base.type))
+            return {}, false
+        }
+        if base.type.kind == .Slice {
+            // Only a slice parameter can be written through: a local view would alias another place.
+            if base.root != .Local || len(base.path) != 0 || !c.m.procs[c.fn.pi].locals[base.local].is_param {
+                diag(c, .E_SLICE, sp, "writes through a slice are only supported on a slice parameter")
+                return {}, false
+            }
+        }
+        index := lower_index_operand(c, n.index)
+        if is_invalid(index) {
+            return {}, false
+        }
+        path := make([]Place_Step, len(base.path) + 1)
+        copy(path, base.path)
+        path[len(base.path)] = Place_Step{kind = .Index, index = index, guards = {.Index_Bounds}, span = sp}
+        return Place{root = base.root, local = base.local, path = path, type = base.type.elem^}, true
     case:
         diag(c, .E_UNSUPPORTED_SYNTAX, sp, "unsupported assignment target")
     }
@@ -1355,10 +1535,26 @@ lower_place :: proc(c: ^Ctx, e: ^ast.Expr) -> (p: Place, ok: bool) {
 
 lower_assign :: proc(c: ^Ctx, n: ^ast.Assign_Stmt, out: ^[dynamic]^Stmt, sp: Source_Span) {
     if len(n.lhs) != 1 || len(n.rhs) != 1 {
+        if c.advanced && len(n.lhs) > 1 && len(n.rhs) > 1 {
+            lower_tuple_assign(c, n, out, sp)
+            return
+        }
         diag(c, .E_UNSUPPORTED_SYNTAX, sp, "tuple assignment is not supported")
         return
     }
+    if _, is_ptr := ptr_local_ident(c, n.lhs[0]); is_ptr {
+        diag(c, .E_BORROW_REBIND, sp, "a pointer cannot be reassigned or advanced; assign through it (`p^ = ...`)")
+        return
+    }
     if id, is_id := n.lhs[0].derived_expr.(^ast.Ident); is_id && id.name == "_" {
+        if ce, entry, isup := update_call_of(c, n.rhs[0]); c.advanced && isup && n.op.kind == .Eq {
+            if !c.m.procs[entry.proc_index].has_result {
+                diag(c, .E_TYPE_MISMATCH, sp, "'%s' has no result to discard", c.m.procs[entry.proc_index].name)
+                return
+            }
+            lower_update_call(c, ce, entry, -1, out) // `_ = f(...)`: the result is discarded, the effect stays
+            return
+        }
         before := len(c.m.diags)
         _ = lower_expr(c, n.rhs[0], Type{})
         if len(c.m.diags) == before {
@@ -1368,6 +1564,10 @@ lower_assign :: proc(c: ^Ctx, n: ^ast.Assign_Stmt, out: ^[dynamic]^Stmt, sp: Sou
     }
     place, ok := lower_place(c, n.lhs[0])
     if !ok {
+        return
+    }
+    if place.type.kind == .Slice {
+        diag(c, .E_SLICE, sp, "a slice variable cannot be reassigned; write through its elements")
         return
     }
     if n.op.kind == .Eq {
@@ -1395,12 +1595,31 @@ lower_assign :: proc(c: ^Ctx, n: ^ast.Assign_Stmt, out: ^[dynamic]^Stmt, sp: Sou
         diag(c, .E_UNSUPPORTED_SYNTAX, sp, "unsupported assignment operator `%s`", n.op.text)
         return
     }
+    // `a[f(x)] op= v` must evaluate the index (and its bounds guard) once.
+    hoist_place_indexes(c, &place, out, sp)
     cur := place_read(c, place, node_span(c, n.lhs[0]))
     rhs_hint := place.type
     if op == .Shl || op == .Shr {
         rhs_hint = Type{}
     }
     r := lower_expr(c, n.rhs[0], rhs_hint)
+    // Odin evaluates the operand first and loads the element afterwards: a call in it may write the element (through
+    // a slice), so the operand is bound before the element is read
+    if !is_invalid(r) && !place_fields_only(place) {
+        has_call := false
+        walk_expr(r, &has_call, proc(e: ^Expr, data: rawptr) {
+            if _, is_call := e.node.(Call); is_call {
+                (cast(^bool)data)^ = true
+            }
+        })
+        if has_call {
+            pd := &c.m.procs[c.fn.pi]
+            tmp := len(pd.locals)
+            append(&pd.locals, Local{tmp, "_rhs", r.type, false, false})
+            push_stmt(out, sp, Local_Decl{tmp, r})
+            r = new_expr(c, r.span, r.type, Local_Ref{tmp, "_rhs"})
+        }
+    }
     v := build_binary(c, op, cur, r, sp, place.type)
     if is_invalid(v) {
         return
@@ -1430,6 +1649,12 @@ lower_return :: proc(c: ^Ctx, n: ^ast.Return_Stmt, out: ^[dynamic]^Stmt, sp: Sou
         diag(c, .E_ARITY, sp, "'%s' must return a %s", pd.name, type_string(pd.result))
         return
     }
+    if c.advanced {
+        if u, is_u := ast.unparen_expr(n.results[0]).derived_expr.(^ast.Unary_Expr); is_u && u.op.kind == .And {
+            diag(c, .E_BORROW_ESCAPE, sp, "a borrow cannot be returned: it would outlive the call")
+            return
+        }
+    }
     if ce, entry, isup := update_call_of(c, n.results[0]); isup {
         cpd := &c.m.procs[entry.proc_index]
         if !cpd.has_result || !types_equal(cpd.result, pd.result) {
@@ -1444,7 +1669,7 @@ lower_return :: proc(c: ^Ctx, n: ^ast.Return_Stmt, out: ^[dynamic]^Stmt, sp: Sou
         // The temporary has no scope entry: no identifier can resolve to it
         // (`_ret` is also a reserved user name, see is_reserved_name).
         tmp := len(pd.locals)
-        append(&pd.locals, Local{tmp, "_ret", pd.result, false})
+        append(&pd.locals, Local{tmp, "_ret", pd.result, false, false})
         emit_update_call(c, ce, entry, args, tmp, out)
         ref := new_expr(c, sp, pd.result, Local_Ref{tmp, "_ret"})
         push_stmt(out, sp, Return_Stmt{ref})
@@ -1520,7 +1745,9 @@ lower_switch :: proc(c: ^Ctx, n: ^ast.Switch_Stmt, out: ^[dynamic]^Stmt, sp: Sou
         }
         push_scope(c)
         body_out: [dynamic]^Stmt
+        append(&c.fn.breakables, false)
         lower_stmts(c, cc.body, &body_out)
+        pop(&c.fn.breakables)
         pop_scope(c)
         sc.values = values[:]
         sc.labels = labels[:]
@@ -1577,7 +1804,7 @@ stmt_always_returns :: proc(s: ^Stmt) -> bool {
         return true
     case Block:
         return stmts_always_return(n.body)
-    case Local_Decl, Assign, Update_Call:
+    case Local_Decl, Assign, Update_Call, Call_Stmt, For_Loop_Stmt, Break_Stmt, Continue_Stmt, Borrow_Call, Borrow_Writeback:
         return false
     }
     return false

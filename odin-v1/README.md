@@ -15,6 +15,22 @@ The first model check downloads Apalache and TLC through Quint. Use
 `mise run test` also checks failure handling. The native Raven commands under ignored bin/ are on the
 mise PATH. Prefix commands with `mise exec --` outside an activated shell.
 
+## Build output
+
+`mise run build:cli` and tasks that depend on it prepare two local links.
+`.raven` points to `~/.builds/raven/<directory>-<hash>/` and
+`_apalache-out` points to its `_apalache-out` subdirectory. The hash is
+the first 16 hex digits of SHA-256 of the canonical checkout path. Same-name
+clones and worktrees have distinct paths. Switching branches in place
+reuses the same directory. Set `RAVEN_BUILD_ROOT` before the first run to
+choose another parent. The CLI binaries stay in ignored `bin/`.
+
+Existing directories and custom links are preserved during normal builds.
+Stop verification jobs before using `mise run builds:migrate` to move
+existing local output. Migration refuses to combine two nonempty output
+trees. The Lean-specific `RAVEN_LEAN_OUT` and `RAVEN_LEAN_OLEAN` settings
+still override their respective defaults.
+
 ## Odin build output
 
 Use the `odin` mise task for standalone Odin packages. It sends executables,
@@ -54,6 +70,25 @@ independent Quint invariants and Lean proofs in separate files. Use
 `raven-ir check-quint SOURCE OUTPUT` and `raven-ir check-lean SOURCE OUTPUT`
 to detect stale generated models. Typechecking generated definitions alone
 does not establish a property of your implementation.
+
+### Checked array updates
+
+The advanced fragment supports fixed arrays, slices, concrete generic
+instances and restricted mutable borrows. Try the grid example with
+checked indexing and arithmetic.
+
+```text
+raven-ir check --fragment=advanced examples/fixed_arrays
+raven-ir extract-quint --fragment=advanced examples/fixed_arrays -o .raven/grid.qnt
+raven-quint check .raven/grid.qnt
+raven-ir extract-lean --fragment=advanced examples/fixed_arrays -o .raven/Grid.lean
+raven-lean olean .raven/Grid.lean
+```
+
+Quint requires finite bounds for loops and recursion. Check
+`raven-ir bounds --fragment=advanced PACKAGE` and supply
+`--quint-bound PROC=K` where needed. Treat a bound failure as a distinct
+outcome and prove the bound separately if the application requires it.
 
 ## Quint to Odin
 

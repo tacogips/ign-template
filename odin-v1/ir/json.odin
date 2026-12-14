@@ -109,6 +109,28 @@ j_kv_span :: proc(j: ^Json, s: Source_Span) {
     j_kv_str(j, "span", fmt_span(s))
 }
 
+// Provenance of a monomorphized declaration (absent for ordinary ones, so earlier snapshots are unchanged).
+@(private = "file")
+j_mono :: proc(j: ^Json, mi: Mono_Info) {
+    if mi.origin == "" {
+        return
+    }
+    j_kv_str(j, "generic_origin", mi.origin)
+    j_arr_in_key(j, "mono_params")
+    for p in mi.params {
+        j_elem(j)
+        j_str_raw(j, p)
+    }
+    j_close(j, ']')
+    j_arr_in_key(j, "mono_args")
+    for a in mi.args {
+        j_elem(j)
+        j_str_raw(j, a)
+    }
+    j_close(j, ']')
+    j_kv_str(j, "instantiated_at", fmt_span(mi.site))
+}
+
 @(private = "file")
 j_obj_in_key :: proc(j: ^Json, key: string) {
     j_key(j, key)
@@ -128,6 +150,21 @@ j_obj_elem :: proc(j: ^Json) {
 }
 
 @(private = "file")
+j_guards :: proc(j: ^Json, guards: Guards) {
+    if guards == {} {
+        return
+    }
+    j_arr_in_key(j, "guards")
+    for g in Guard {
+        if g in guards {
+            j_elem(j)
+            j_str_raw(j, fmt.tprintf("%v", g))
+        }
+    }
+    j_close(j, ']')
+}
+
+@(private = "file")
 j_type :: proc(j: ^Json, key: string, t: Type) {
     j_kv_str(j, key, type_string(t))
 }
@@ -139,6 +176,9 @@ module_to_json :: proc(m: ^Module, allocator := context.allocator) -> string {
     j_kv_str(&j, "format", "raven-ir/1")
     j_kv_str(&j, "package", m.package_name)
     j_kv_str(&j, "default_overflow", m.default_mode == .Checked ? "Checked" : "Wrap")
+    if m.fragment == .Advanced {
+        j_kv_str(&j, "fragment", "advanced") // absent for the core fragment: its snapshots are unchanged
+    }
 
     j_arr_in_key(&j, "files")
     for f in m.files {
@@ -173,6 +213,7 @@ module_to_json :: proc(m: ^Module, allocator := context.allocator) -> string {
         j_obj_elem(&j)
         j_kv_str(&j, "name", s.name)
         j_kv_span(&j, s.span)
+        j_mono(&j, s.mono)
         j_arr_in_key(&j, "fields")
         for f in s.fields {
             j_obj_elem(&j)
@@ -228,6 +269,17 @@ j_proc :: proc(j: ^Json, p: ^Proc_Decl) {
     }
     j_kv_str(j, "overflow", p.mode == .Checked ? "Checked" : "Wrap")
     j_kv_span(j, p.span)
+    j_mono(j, p.mono)
+    if p.is_recursive {
+        j_kv_bool(j, "recursive", true)
+        j_kv_int(j, "scc", i128(p.scc_id))
+        if p.decreases != nil {
+            j_expr_in_key(j, "decreases", p.decreases)
+        }
+        if p.rec_bound.kind == .Explicit_Bound {
+            j_kv_int(j, "bound", i128(p.rec_bound.limit))
+        }
+    }
     j_arr_in_key(j, "params")
     for i in 0 ..< p.param_count {
         l := p.locals[i]
@@ -235,11 +287,42 @@ j_proc :: proc(j: ^Json, p: ^Proc_Decl) {
         j_kv_int(j, "id", i128(l.id))
         j_kv_str(j, "name", l.name)
         j_type(j, "type", l.type)
+        if l.mutates {
+            j_kv_bool(j, "mutates", true)
+        }
         j_close(j, '}')
     }
     j_close(j, ']')
+    // stage 13: how pointer parameters are passed; absent (so earlier snapshots are unchanged) unless a parameter is
+    // a mutable borrow (a read-only `#by_ptr` parameter is plain value semantics)
+    has_ptr_mode := false
+    for m in p.param_modes {
+        if m == .Mut_Ptr {
+            has_ptr_mode = true
+        }
+    }
+    if has_ptr_mode {
+        j_arr_in_key(j, "param_modes")
+        for m in p.param_modes {
+            j_elem(j)
+            j_str_raw(j, fmt.tprintf("%v", m))
+        }
+        j_close(j, ']')
+    }
     if p.has_result {
         j_type(j, "result", p.result)
+    }
+    if len(p.borrows) > 0 {
+        j_arr_in_key(j, "borrows")
+        for b in p.borrows {
+            j_obj_elem(j)
+            j_kv_int(j, "local", i128(b.local))
+            j_kv_bool(j, "written_back", b.writes)
+            j_place(j, "source", b.source)
+            j_kv_span(j, b.span)
+            j_close(j, '}')
+        }
+        j_close(j, ']')
     }
     j_arr_in_key(j, "locals")
     for i in p.param_count ..< len(p.locals) {
@@ -289,9 +372,19 @@ j_place :: proc(j: ^Json, key: string, p: Place) {
         j_kv_int(j, "local", i128(p.local))
     }
     j_arr_in_key(j, "path")
-    for f in p.path {
-        j_elem(j)
-        j_str_raw(j, f)
+    // a field step is the field name (string); an index step is an object
+    for step in p.path {
+        switch step.kind {
+        case .Field:
+            j_elem(j)
+            j_str_raw(j, step.field)
+        case .Index:
+            j_obj_elem(j)
+            j_guards(j, step.guards)
+            j_expr_in_key(j, "index", step.index)
+            j_kv_span(j, step.span)
+            j_close(j, '}')
+        }
     }
     j_close(j, ']')
     j_type(j, "type", p.type)
@@ -359,11 +452,97 @@ j_stmt :: proc(j: ^Json, s: ^Stmt) {
             j_expr_elem(j, a)
         }
         j_close(j, ']')
+    case Borrow_Call:
+        j_kv_str(j, "stmt", "borrow_call")
+        j_kv_str(j, "callee", n.callee)
+        j_kv_int(j, "dest", i128(n.dest))
+        if n.has_state {
+            j_place(j, "state", n.state)
+        }
+        j_arr_in_key(j, "args")
+        for a in n.args {
+            j_obj_elem(j)
+            if a.is_borrow {
+                j_kv_str(j, "kind", "borrow")
+                j_place(j, "place", a.place)
+            } else {
+                j_kv_str(j, "kind", "value")
+                j_expr_in_key(j, "value", a.value)
+            }
+            j_kv_span(j, a.span)
+            j_close(j, '}')
+        }
+        j_close(j, ']')
+    case Borrow_Writeback:
+        j_kv_str(j, "stmt", "borrow_writeback")
+        j_kv_int(j, "local", i128(n.local))
+        j_place(j, "target", n.target)
     case Block:
         j_kv_str(j, "stmt", "block")
         j_arr_in_key(j, "body")
         j_stmts(j, n.body)
         j_close(j, ']')
+    case Call_Stmt:
+        j_kv_str(j, "stmt", "call")
+        j_kv_str(j, "callee", n.callee)
+        j_arr_in_key(j, "args")
+        for a in n.args {
+            j_expr_elem(j, a)
+        }
+        j_close(j, ']')
+    case For_Loop_Stmt:
+        j_kv_str(j, "stmt", "for")
+        j_expr_in_key(j, "cond", n.cond)
+        j_arr_in_key(j, "invariants")
+        for inv in n.invariants {
+            j_expr_elem(j, inv)
+        }
+        j_close(j, ']')
+        if n.decreases != nil {
+            j_expr_in_key(j, "decreases", n.decreases)
+        }
+        switch n.bound.kind {
+        case .None:
+        case .Explicit_Bound:
+            j_kv_int(j, "bound", i128(n.bound.limit))
+        case .Static_Range:
+            j_kv_int(j, "static_trips", i128(n.bound.limit))
+        }
+        j_arr_in_key(j, "body")
+        j_stmts(j, n.body)
+        j_close(j, ']')
+        if len(n.post) > 0 {
+            j_arr_in_key(j, "post")
+            j_stmts(j, n.post)
+            j_close(j, ']')
+        }
+        j_arr_in_key(j, "state_locals")
+        for id in n.state_locals {
+            j_elem(j)
+            fmt.sbprintf(&j.b, "%d", id)
+        }
+        j_close(j, ']')
+        if len(n.mut_borrows) > 0 {
+            j_arr_in_key(j, "mut_borrows")
+            for id in n.mut_borrows {
+                j_elem(j)
+                fmt.sbprintf(&j.b, "%d", id)
+            }
+            j_close(j, ']')
+        }
+        if n.mutates_state {
+            j_kv_bool(j, "mutates_state", true)
+        }
+        if n.has_break {
+            j_kv_bool(j, "has_break", true)
+        }
+        if n.has_return {
+            j_kv_bool(j, "has_return", true)
+        }
+    case Break_Stmt:
+        j_kv_str(j, "stmt", "break")
+    case Continue_Stmt:
+        j_kv_str(j, "stmt", "continue")
     }
     j_kv_span(j, s.span)
     j_close(j, '}')
@@ -426,16 +605,7 @@ j_expr_body :: proc(j: ^Json, e: ^Expr) {
         if n.op == .Add || n.op == .Sub || n.op == .Mul {
             j_kv_str(j, "overflow", n.mode == .Checked ? "Checked" : "Wrap")
         }
-        if n.guards != {} {
-            j_arr_in_key(j, "guards")
-            for g in Guard {
-                if g in n.guards {
-                    j_elem(j)
-                    j_str_raw(j, fmt.tprintf("%v", g))
-                }
-            }
-            j_close(j, ']')
-        }
+        j_guards(j, n.guards)
         j_expr_in_key(j, "left", n.left)
         j_expr_in_key(j, "right", n.right)
     case Cast:
@@ -465,6 +635,41 @@ j_expr_body :: proc(j: ^Json, e: ^Expr) {
             j_kv_str(j, "name", f.name)
             j_expr_in_key(j, "value", f.value)
             j_close(j, '}')
+        }
+        j_close(j, ']')
+        if n.order != nil {
+            // evaluation order (source order) when it differs from the declaration order
+            j_arr_in_key(j, "order")
+            for k in n.order {
+                j_elem(j)
+                fmt.sbprintf(&j.b, "%d", k)
+            }
+            j_close(j, ']')
+        }
+    case Index_Read:
+        j_kv_str(j, "expr", "index")
+        j_guards(j, n.guards)
+        j_expr_in_key(j, "base", n.base)
+        j_expr_in_key(j, "index", n.index)
+    case Slice_Expr:
+        j_kv_str(j, "expr", "slice")
+        j_guards(j, n.guards)
+        j_expr_in_key(j, "base", n.base)
+        if n.low != nil {
+            j_expr_in_key(j, "low", n.low)
+        }
+        if n.high != nil {
+            j_expr_in_key(j, "high", n.high)
+        }
+    case Len_Expr:
+        j_kv_str(j, "expr", "len")
+        j_guards(j, n.guards)
+        j_expr_in_key(j, "operand", n.operand)
+    case Array_Lit:
+        j_kv_str(j, "expr", "array")
+        j_arr_in_key(j, "elems")
+        for el in n.elems {
+            j_expr_elem(j, el)
         }
         j_close(j, ']')
     }

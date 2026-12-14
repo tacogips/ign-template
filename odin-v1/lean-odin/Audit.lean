@@ -43,40 +43,63 @@ unsafe def main (args : List String) : IO UInt32 := do
   let csimp := (Compiler.CSimp.ext.getState env).map.toList.map (·.2)
   let mut declarations := 0
   let mut theorems := 0
-  let mut exports : Array String := #[]
   let mut exportRows : Array (String × String × Array String × String) := #[]
   let mut st := env
-  for i in [0:md.constNames.size] do
-    let name := md.constNames[i]!
-    let info := md.constants[i]!
-    declarations := declarations + 1
-    if info matches .thmInfo _ then theorems := theorems + 1
-    if info matches .axiomInfo _ then
-      problems := problems.push s!"{name} is a custom axiom"
-    let (axioms, st') := (collectAxioms name : AuditM (Array Name)).run st
-    st := st'
-    for ax in axioms do
-      if !allowed.contains ax then
-        problems := problems.push s!"{name} depends on {ax}"
-    match Compiler.getImplementedBy? env name with
-    | some target =>
-      -- Lean itself marks the constructor index of an enumeration-like inductive type
-      -- (`T.ctorIdx`, implemented by `T.ctorIdx._impl`); nothing else is let through
-      let generated := match name with
-        | .str p "ctorIdx" =>
-          target == .str name "_impl" && (match env.find? p with | some (.inductInfo _) => true | _ => false)
+  -- Audit every project dependency, including precompiled modules on LEAN_PATH.
+  -- Trust the installed toolchain by canonical file location, never by module name.
+  let lib ← IO.FS.realPath (← getLibDir (← findSysroot))
+  for imported in env.header.moduleNames do
+    let own := imported == modN
+    let file ← IO.FS.realPath (← findOLean imported)
+    if !own && lib.components.isPrefixOf file.components then continue
+    let md ← if own then pure md else do
+      let (dep, _) ← readModuleData file
+      pure dep
+    for i in [0:md.constNames.size] do
+      let name := md.constNames[i]!
+      let info := md.constants[i]!
+      if own then
+        declarations := declarations + 1
+        if info matches .thmInfo _ then theorems := theorems + 1
+      -- Lean generates an unsafe classifier for each inductive. Require the
+      -- actual constructor-index replacement and its parent type, not just a suffix.
+      let classifier := match name with
+        | .str (.str parent "ctorIdx") "_impl" =>
+          (Compiler.getImplementedBy? env (.str parent "ctorIdx") == some name) &&
+            (match env.find? parent with | some (.inductInfo _) => true | _ => false) &&
+            (getExportNameFor? env name).isNone
         | _ => false
-      if !(info matches .opaqueInfo _) && !generated then
-        problems := problems.push s!"{name} is marked @[implemented_by {target}]: the code that runs is not the definition that is proved"
-    | none => pure ()
-    if isExtern env name then
-      problems := problems.push s!"{name} is marked @[extern]: the code that runs is not the definition that is proved"
-    for ent in csimp do
-      if ent.thmName == name || ent.fromDeclName == name || ent.toDeclName == name then
-        problems := problems.push s!"{name} takes part in @[csimp] {ent.thmName}: the code that runs is not the definition that is proved"
-    if let some ex := getExportNameFor? env name then
-      let (params, res) := exportShape info.type #[]
-      exportRows := exportRows.push (s!"{ex}", s!"{name}", params, res)
+      if info.isUnsafe && !classifier then
+        problems := problems.push s!"{name} is unsafe"
+      if info matches .axiomInfo _ then
+        problems := problems.push s!"{name} is a custom axiom"
+      let (axioms, st') := (collectAxioms name : AuditM (Array Name)).run st
+      st := st'
+      for ax in axioms do
+        if !allowed.contains ax then
+          problems := problems.push s!"{name} depends on {ax}"
+      match Compiler.getImplementedBy? env name with
+      | some target =>
+        -- Lean itself marks the constructor index of an enumeration-like inductive type
+        -- (`T.ctorIdx`, implemented by `T.ctorIdx._impl`); nothing else is let through
+        let generated := match name with
+          | .str p "ctorIdx" =>
+            target == .str name "_impl" && (match env.find? p with | some (.inductInfo _) => true | _ => false)
+          | _ => false
+        if !(info matches .opaqueInfo _) && !generated then
+          problems := problems.push s!"{name} is marked @[implemented_by {target}]: the code that runs is not the definition that is proved"
+      | none => pure ()
+      if isExtern env name then
+        problems := problems.push s!"{name} is marked @[extern]: the code that runs is not the definition that is proved"
+      for ent in csimp do
+        if ent.thmName == name || ent.fromDeclName == name || ent.toDeclName == name then
+          problems := problems.push s!"{name} takes part in @[csimp] {ent.thmName}: the code that runs is not the definition that is proved"
+      if !own then continue
+      if let some ex := getExportNameFor? env name then
+        if info matches .opaqueInfo _ then
+          problems := problems.push s!"{name} is an opaque export"
+        let (params, res) := exportShape info.type #[]
+        exportRows := exportRows.push (s!"{ex}", s!"{name}", params, res)
   let problems2 := (problems.qsort (· < ·)).foldl (fun acc p => if acc.contains p then acc else acc.push p) #[]
   let rows := exportRows.qsort (fun a b => a.1 < b.1)
   let rowJson := rows.map fun (e, n, ps, r) =>

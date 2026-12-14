@@ -55,7 +55,12 @@ contract_step :: proc(
     defer mem.dynamic_arena_destroy(&arena)
     defer free_all(context.temp_allocator)
     a := mem.dynamic_arena_allocator(&arena)
-    row := tr.states[i].(Record)
+    row, is_row := tr.states[i].(Record)
+    if !is_row {
+        set_failure(f, .Bad_Trace, i, "-", "", "state is not a record")
+        f.source = fmt.aprintf("%s", meta_source(tr, i))
+        return false
+    }
 
     action, aerr := c.decode_action(row, a)
     if aerr != nil {
@@ -175,7 +180,7 @@ contract_cli :: proc(c: Contract($S, $E, $A)) -> int {
         } else {
             print_failure(f, os.args[0])
             destroy_failure(&f)
-            return 1
+            break
         }
     }
     if len(track.allocation_map) > 0 || len(track.bad_free_array) > 0 {
@@ -183,6 +188,7 @@ contract_cli :: proc(c: Contract($S, $E, $A)) -> int {
         for _, entry in track.allocation_map { fmt.eprintfln("  leak %d bytes at %v", entry.size, entry.location) }
         return 3
     }
+    if passed != len(os.args)-1 { return 1 }
     fmt.printfln("Contract held on %d traces (%s): QUINT == LEAN == ODIN, leaks=0 bad_frees=0", passed, c.name)
     return 0
 }

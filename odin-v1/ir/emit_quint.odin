@@ -23,9 +23,46 @@ import "core:fmt"
 import "core:strings"
 
 Quint_Options :: struct {
-    module_name:  string, // Quint module name; defaults to the package name
-    source_label: string, // path recorded in the header
+    module_name:      string, // Quint module name; defaults to the package name
+    source_label:     string, // path recorded in the header
+    check_invariants: bool, // advanced fragment: a false spec.invariant faults with Invariant_Violation (as eval.odin does on request)
+    cli_bounds:       []Quint_Bound, // recorded in the header; they were applied to the module by apply_quint_bounds
 }
+
+// `--quint-bound PROC=K`: an explicit finite bound for the loops (and the recursion) of PROC that have none in
+// the source. It is a property of the IR, so the evaluator that produces the expected vectors agrees with it.
+Quint_Bound :: struct {
+    proc_name: string,
+    limit:     u64,
+}
+
+// Give every loop of the named procedures that has no bound the bound `limit` (Bound_Exceeded after that many
+// iterations), and a recursive procedure without spec.bound the depth `limit`. Returns the first name that is not
+// a procedure of the module.
+apply_quint_bounds :: proc(m: ^Module, bounds: []Quint_Bound) -> (unknown: string, ok: bool) {
+    for b in bounds {
+        p := find_proc(m, b.proc_name)
+        if p == nil || !p.valid {
+            return b.proc_name, false
+        }
+        if p.is_recursive && p.rec_bound.kind == .None {
+            p.rec_bound = Loop_Bound{.Explicit_Bound, b.limit}
+        }
+        apply_loop_bound :: proc(s: ^Stmt, data: rawptr) {
+            lim := (cast(^u64)data)^
+            if loop, is_loop := &s.node.(For_Loop_Stmt); is_loop && loop.bound.kind == .None {
+                loop.bound = Loop_Bound{.Explicit_Bound, lim}
+            }
+        }
+        limit := b.limit
+        visit_stmts(p.body, &limit, apply_loop_bound)
+    }
+    return "", true
+}
+
+// Limits of the bounded Quint encodings (advanced fragment).
+MAX_QUINT_LOOP_BOUND :: 1024
+MAX_QUINT_REC_DEPTH :: 64
 
 QUINT_FORMAT :: "raven-ir/1 quint"
 
@@ -60,6 +97,19 @@ Q :: struct {
     qproc:     map[string]string,
     qconst:    map[string]string,
     qtype:     map[string]string,
+    // advanced fragment
+    adv:          bool, // the module uses arrays, slices, loops, recursion or borrows: faults carry their kind (str)
+    check_inv:    bool,
+    exact:        bool, // measures use exact + - *
+    native:       bool, // invariants evaluate in wrapping Odin arithmetic
+    uses_flow:    bool, // the procedure has a loop: frames carry `flow` (0 normal, 1 loop finished/break, 2 continue)
+    frame_params: map[int]bool, // parameters that live in the frame (written through)
+    depth:        int, // recursion depth level of the definition being emitted
+    in_chain:     bool, // emitting a depth-indexed definition of a recursive procedure
+    cur_m:        string, // value holding the measure of the current activation
+    loop_no:      int,
+    bound_notes:  [dynamic]string,
+    noted:        map[string]bool,
 }
 
 @(private = "file")
@@ -298,6 +348,7 @@ qtype_of :: proc(q: ^Q, t: Type) -> string {
     case .Bool:         return "bool"
     case .Int:          return "int"
     case .Enum, .Struct: return q.qtype[t.name]
+    case .Array, .Slice: return fmt.aprintf("List[%s]", qtype_of(q, t.elem^))
     }
     return "int"
 }
@@ -347,8 +398,87 @@ zero_expr :: proc(q: ^Q, t: Type, span: Source_Span) -> string {
         }
         strings.write_string(&sb, " }")
         return strings.to_string(sb)
+    case .Array:
+        z := zero_expr(q, t.elem^, span)
+        if t.array_len <= 8 {
+            parts := make([dynamic]string)
+            for _ in 0 ..< t.array_len {
+                append(&parts, z)
+            }
+            return fmt.aprintf("[%s]", strings.join(parts[:], ", "))
+        }
+        return fmt.aprintf("range(0, %d).foldl([], (z_acc, _) => z_acc.append(%s))", t.array_len, z)
+    case .Slice:
+        return "[]"
     }
     return "0"
+}
+
+// ---------------------------------------------------------------- faults
+//
+// Core fragment: a fault is a boolean condition ("" cannot fault), `fault: bool` in frames and results.
+// Advanced fragment: a fault is a str expression naming the Fault_Kind ("" = none inside Quint, a
+// non-empty Odin string only means "can fault"), so the first fault in evaluation order wins exactly as in
+// eval.odin. The core text is produced by the very same format strings as before.
+
+@(private = "file")
+fseq :: proc(q: ^Q, a, b: string) -> string {
+    if !q.adv {
+        return orf(a, b)
+    }
+    if a == "" {
+        return b
+    }
+    if b == "" {
+        return a
+    }
+    aa := bind_fault(q, a)
+    return fmt.aprintf("(if (%s != \"\") %s else %s)", aa, aa, b)
+}
+
+@(private = "file")
+fcond :: proc(q: ^Q, cond: string, kind: Fault_Kind) -> string {
+    if !q.adv {
+        return cond
+    }
+    return fmt.aprintf("(if (%s) \"%v\" else \"\")", cond, kind)
+}
+
+// `fault_text` is true when f (non-empty) holds a fault.
+@(private = "file")
+fany :: proc(q: ^Q, f: string) -> string {
+    if !q.adv {
+        return f
+    }
+    return fmt.aprintf("%s != \"\"", f)
+}
+
+// frame text of a fault with the fault expression f
+@(private = "file")
+fault_frame_of :: proc(q: ^Q, frame, f: string) -> string {
+    if !q.adv {
+        return fault_frame(frame)
+    }
+    return fmt.aprintf("{{ ...%s, done: true, fault: %s }}", frame, f)
+}
+
+// `if (<fault>) <fault frame> else <rest>`
+@(private = "file")
+fault_ite :: proc(q: ^Q, f, frame, rest: string) -> string {
+    ff := f
+    if q.adv {
+        ff = bind_fault(q, f)
+    }
+    return fmt.aprintf("if (%s) %s else %s", fany(q, ff), fault_frame_of(q, frame, ff), rest)
+}
+
+// the frame may be stopped: returned, faulted, or (inside a loop) broken out of / continuing
+@(private = "file")
+stopped :: proc(q: ^Q, frame: string) -> string {
+    if q.uses_flow {
+        return fmt.aprintf("(%s.done or %s.flow != 0)", frame, frame)
+    }
+    return fmt.aprintf("%s.done", frame)
 }
 
 // ---------------------------------------------------------------- expressions
@@ -408,7 +538,9 @@ literal_int :: proc(e: ^Expr) -> (i128, bool) {
 
 @(private = "file")
 local_ref :: proc(q: ^Q, id: int) -> string {
-    if name, ok := q.pnames[id]; ok {
+    // Parameters copied into the frame may already have been written through
+    // a slice or borrow. Reading the original argument loses those updates.
+    if name, ok := q.pnames[id]; ok && !(id in q.frame_params) {
         return name
     }
     return fmt.aprintf("%s.l%d_%s", q.frame, id, q.p.locals[id].name)
@@ -462,32 +594,26 @@ expr :: proc(q: ^Q, e: ^Expr) -> Ev {
         case .Bool:
             return {fmt.aprintf("(if (%s) 1 else 0)", x.v), x.f}
         case .Int:
-            if int_min(e.type.int_kind) <= int_min(src.int_kind) && int_max(src.int_kind) <= int_max(e.type.int_kind) {
+            if !q.exact && int_min(e.type.int_kind) <= int_min(src.int_kind) && int_max(src.int_kind) <= int_max(e.type.int_kind) {
                 return x
             }
         }
         return {fmt.aprintf("%s(%s)", wrap_fn(q, e.type.int_kind), x.v), x.f}
     case Call:
-        args := make([dynamic]string)
-        f := ""
+        callee := find_proc(q.m, n.callee)
+        cargs := make([dynamic]Call_Arg)
         for a in n.args {
-            r := expr(q, a)
-            append(&args, r.v)
-            f = orf(f, r.f)
+            append(&cargs, Call_Arg{value = a})
         }
-        call_text := q.qproc[n.callee]
-        if len(args) > 0 {
-            call_text = fmt.aprintf("%s(%s)", call_text, strings.join(args[:], ", "))
-        }
-        call := bind(q, call_text)
-        return {fmt.aprintf("%s.ret", call), orf(f, fmt.aprintf("%s.fault", call))}
+        co := emit_call(q, callee, cargs[:], "", nil, e.span)
+        return {fmt.aprintf("%s.ret", co.call), co.f}
     case Builtin_Call:
         f := ""
         vs: [3]string
         for a, i in n.args {
             r := expr(q, a)
             vs[i] = r.v
-            f = orf(f, r.f)
+            f = fseq(q, f, r.f)
         }
         switch n.builtin {
         case .Min:
@@ -505,16 +631,64 @@ expr :: proc(q: ^Q, e: ^Expr) -> Ev {
         sb: strings.Builder
         strings.write_string(&sb, "{ ")
         f := ""
+        // Evaluate in source order, but preserve declaration order in the output record.
+        values := make([]string, len(n.fields))
+        for k in 0 ..< len(n.fields) {
+            i := n.order[k] if n.order != nil else k
+            r := expr(q, n.fields[i].value)
+            values[i] = r.v
+            f = fseq(q, f, r.f)
+        }
         for fi, i in n.fields {
-            r := expr(q, fi.value)
             if i > 0 {
                 strings.write_string(&sb, ", ")
             }
-            fmt.sbprintf(&sb, "%s: %s", qval(fi.name), r.v)
-            f = orf(f, r.f)
+            fmt.sbprintf(&sb, "%s: %s", qval(fi.name), values[i])
         }
         strings.write_string(&sb, " }")
         return {strings.to_string(sb), f}
+    case Index_Read:
+        // base, index, then the bounds check (eval.odin); out of range never reaches the list access
+        b := expr(q, n.base)
+        i := expr(q, n.index)
+        ba := atom(q, b.v)
+        ia := atom(q, i.v)
+        inb := fmt.aprintf("(%s >= 0 and %s < %s.length())", ia, ia, ba)
+        f := fseq(q, fseq(q, b.f, i.f), fcond(q, fmt.aprintf("not%s", inb), .Index_OOB))
+        return {fmt.aprintf("(if %s %s[%s] else %s)", inb, ba, ia, zero_expr(q, e.type, e.span)), f}
+    case Slice_Expr:
+        b := expr(q, n.base)
+        ba := atom(q, b.v)
+        lo := Ev{"0", ""}
+        if n.low != nil {
+            lo = expr(q, n.low)
+        }
+        hi := Ev{"", ""}
+        if n.high != nil {
+            hi = expr(q, n.high)
+        } else {
+            hi.v = bind(q, fmt.aprintf("%s.length()", ba))
+        }
+        la := atom(q, lo.v)
+        ha := atom(q, hi.v)
+        ok := fmt.aprintf("(0 <= %s and %s <= %s and %s <= %s.length())", la, la, ha, ha, ba)
+        f := fseq(q, fseq(q, fseq(q, b.f, lo.f), hi.f), fcond(q, fmt.aprintf("not%s", ok), .Slice_OOB))
+        return {fmt.aprintf("(if %s %s.slice(%s, %s) else [])", ok, ba, la, ha), f}
+    case Len_Expr:
+        b := expr(q, n.operand)
+        ba := atom(q, b.v)
+        len_v := bind(q, fmt.aprintf("%s.length()", ba))
+        f := fseq(q, b.f, fcond(q, fmt.aprintf("%s > %s", len_v, literal(int_max(e.type.int_kind))), .Len_Overflow))
+        return {len_v, f}
+    case Array_Lit:
+        parts := make([dynamic]string)
+        f := ""
+        for el in n.elems {
+            r := expr(q, el)
+            append(&parts, r.v)
+            f = fseq(q, f, r.f)
+        }
+        return {fmt.aprintf("[%s]", strings.join(parts[:], ", ")), f}
     }
     return {"0", ""}
 }
@@ -529,8 +703,11 @@ unary :: proc(q: ^Q, e: ^Expr, n: Unary, x: Ev) -> Ev {
     case .Neg:
         k := e.type.int_kind
         raw := bind(q, fmt.aprintf("(0 - %s)", atom(q, x.v)))
-        if n.mode == .Checked {
-            f := bind_fault(q, orf(x.f, fmt.aprintf("not(%s(%s))", in_fn(q, k), raw)))
+        if q.exact {
+            return {raw, x.f}
+        }
+        if !q.native && n.mode == .Checked {
+            f := bind_fault(q, fseq(q, x.f, fcond(q, fmt.aprintf("not(%s(%s))", in_fn(q, k), raw), .Overflow)))
             return {raw, f}
         }
         return {fmt.aprintf("%s(%s)", wrap_fn(q, k), raw), x.f}
@@ -543,7 +720,7 @@ binary :: proc(q: ^Q, e: ^Expr, n: Binary) -> Ev {
     l := expr(q, n.left)
     r := expr(q, n.right)
     k := e.type.int_kind
-    f := orf(l.f, r.f)
+    f := fseq(q, l.f, r.f)
     // Enum operands compare through their numeric value except for == and !=.
     ov :: proc(q: ^Q, x: ^Expr, v: string) -> string {
         if x.type.kind == .Enum {
@@ -556,15 +733,23 @@ binary :: proc(q: ^Q, e: ^Expr, n: Binary) -> Ev {
         // the right operand is only evaluated when the left one is true
         rf := ""
         if r.f != "" {
-            rf = fmt.aprintf("(%s and %s)", l.v, r.f)
+            if q.adv {
+                rf = fmt.aprintf("(if (%s) %s else \"\")", l.v, r.f)
+            } else {
+                rf = fmt.aprintf("(%s and %s)", l.v, r.f)
+            }
         }
-        return {fmt.aprintf("(%s and %s)", l.v, r.v), bind_fault(q, orf(l.f, rf))}
+        return {fmt.aprintf("(%s and %s)", l.v, r.v), bind_fault(q, fseq(q, l.f, rf))}
     case .Or:
         rf := ""
         if r.f != "" {
-            rf = fmt.aprintf("(not(%s) and %s)", l.v, r.f)
+            if q.adv {
+                rf = fmt.aprintf("(if (not(%s)) %s else \"\")", l.v, r.f)
+            } else {
+                rf = fmt.aprintf("(not(%s) and %s)", l.v, r.f)
+            }
         }
-        return {fmt.aprintf("(%s or %s)", l.v, r.v), bind_fault(q, orf(l.f, rf))}
+        return {fmt.aprintf("(%s or %s)", l.v, r.v), bind_fault(q, fseq(q, l.f, rf))}
     case .Eq: return {fmt.aprintf("(%s == %s)", l.v, r.v), f}
     case .Ne: return {fmt.aprintf("(%s != %s)", l.v, r.v), f}
     case .Lt: return {fmt.aprintf("(%s < %s)", ov(q, n.left, l.v), ov(q, n.right, r.v)), f}
@@ -576,24 +761,28 @@ binary :: proc(q: ^Q, e: ^Expr, n: Binary) -> Ev {
         if n.op == .Sub { op = "-" }
         if n.op == .Mul { op = "*" }
         raw := bind(q, fmt.aprintf("(%s %s %s)", l.v, op, r.v))
-        if n.mode == .Checked {
-            return {raw, bind_fault(q, orf(f, fmt.aprintf("not(%s(%s))", in_fn(q, k), raw)))}
+        if q.exact {
+            // measures: exact integers; a product beyond 2^100 faults as in eval.odin
+            if n.op == .Mul {
+                return {raw, bind_fault(q, fseq(q, f, fcond(q, fmt.aprintf("(%s > %d or %s < -%d)", raw, i128(1) << 100, raw, i128(1) << 100), .Overflow)))}
+            }
+            return {raw, f}
+        }
+        if !q.native && n.mode == .Checked {
+            return {raw, bind_fault(q, fseq(q, f, fcond(q, fmt.aprintf("not(%s(%s))", in_fn(q, k), raw), .Overflow)))}
         }
         return {fmt.aprintf("%s(%s)", wrap_fn(q, k), raw), f}
     case .Div, .Rem:
         a := atom(q, l.v)
         b := atom(q, r.v)
-        zero_possible := true
-        neg1_possible := int_signed(k)
-        if c, ok := literal_int(n.right); ok {
-            zero_possible = c == 0
-            neg1_possible = neg1_possible && c == -1
-        }
-        if zero_possible {
-            f = orf(f, fmt.aprintf("(%s == 0)", b))
-        }
-        if neg1_possible {
-            f = orf(f, fmt.aprintf("(%s == %s and %s == -1)", a, literal(int_min(k)), b))
+        c, is_lit := literal_int(n.right)
+        if !kernel_can_elide_div(k, is_lit, c) {
+            if !is_lit || c == 0 {
+                f = fseq(q, f, fcond(q, fmt.aprintf("(%s == 0)", b), .Div_By_Zero))
+            }
+            if int_signed(k) && (!is_lit || c == -1) {
+                f = fseq(q, f, fcond(q, fmt.aprintf("(%s == %s and %s == -1)", a, literal(int_min(k)), b), .Div_Overflow))
+            }
         }
         if n.op == .Div {
             use(q, "div_trunc")
@@ -615,7 +804,7 @@ binary :: proc(q: ^Q, e: ^Expr, n: Binary) -> Ev {
     case .Shl, .Shr:
         a := atom(q, l.v)
         b := atom(q, r.v)
-        f = bind_fault(q, orf(f, fmt.aprintf("(%s < 0 or %s >= %d)", b, b, int_bits(k))))
+        f = bind_fault(q, fseq(q, f, fcond(q, fmt.aprintf("(%s < 0 or %s >= %d)", b, b, int_bits(k)), .Shift_Range)))
         if n.op == .Shl {
             use(q, "shl_raw")
             use(q, "shift_amount")
@@ -646,6 +835,288 @@ update_path :: proc(base: string, path: []string, v: string) -> string {
     return fmt.aprintf("{{ ...%s, %s: %s }}", base, qval(path[0]), inner)
 }
 
+// ---- places and views (advanced fragment)
+//
+// A place is a root (the state, a local or a parameter living in the frame) and steps: field, checked
+// index, checked range. Resolving a place evaluates its index expressions once, in order, and collects
+// the bounds faults; `value` is the read of the place. Writing a place back is a functional update of
+// the root (lens_set), which only runs on the non-faulting branch.
+
+@(private = "file")
+Rstep_Kind :: enum u8 {
+    Field,
+    Index,
+    Range,
+}
+
+@(private = "file")
+Rstep :: struct {
+    kind:  Rstep_Kind,
+    field: string,
+    a, b:  string, // Index: the frozen index; Range: the frozen bounds
+    elem:  Type, // Index: element type
+}
+
+@(private = "file")
+Rplace :: struct {
+    field: string, // the frame field holding the root ("" when the root cannot be written)
+    value: string, // read of the place at the moment it was resolved
+    steps: [dynamic]Rstep,
+    f:     string, // faults of the resolution
+    type:  Type,
+}
+
+@(private = "file")
+place_root :: proc(q: ^Q, root: Place_Root, local: int) -> (rp: Rplace) {
+    switch root {
+    case .State:
+        rp.field = "st"
+        rp.value = fmt.aprintf("%s.st", q.frame)
+        rp.type = Type{kind = .Struct, name = q.p.state_type}
+    case .Local:
+        rp.type = q.p.locals[local].type
+        if local < q.p.param_count && !(local in q.frame_params) {
+            rp.value = q.pnames[local]
+        } else {
+            rp.field = fmt.aprintf("l%d_%s", local, q.p.locals[local].name)
+            rp.value = fmt.aprintf("%s.%s", q.frame, rp.field)
+        }
+    }
+    return
+}
+
+// base[idx], or the zero value when idx is out of range (never evaluated on a faulting path)
+@(private = "file")
+safe_get :: proc(q: ^Q, base, idx: string, elem: Type, span: Source_Span) -> string {
+    return bind(q, fmt.aprintf("(if (%s >= 0 and %s < %s.length()) %s[%s] else %s)", idx, idx, base, base, idx, zero_expr(q, elem, span)))
+}
+
+@(private = "file")
+push_field :: proc(q: ^Q, rp: ^Rplace, name: string) {
+    append(&rp.steps, Rstep{kind = .Field, field = name})
+    sd := find_struct(q.m, rp.type.name)
+    rp.type = sd.fields[struct_field_index(sd, name)].type
+    rp.value = fmt.aprintf("%s.%s", rp.value, qval(name))
+}
+
+@(private = "file")
+push_index :: proc(q: ^Q, rp: ^Rplace, ie: Ev, span: Source_Span) {
+    ia := atom(q, ie.v)
+    rp.f = fseq(q, rp.f, ie.f)
+    rp.f = fseq(q, rp.f, fcond(q, fmt.aprintf("not(%s >= 0 and %s < %s.length())", ia, ia, rp.value), .Index_OOB))
+    elem := rp.type.elem^
+    append(&rp.steps, Rstep{kind = .Index, a = ia, elem = elem})
+    rp.value = safe_get(q, rp.value, ia, elem, span)
+    rp.type = elem
+}
+
+@(private = "file")
+push_range :: proc(q: ^Q, rp: ^Rplace, lo, hi: Ev) {
+    la := atom(q, lo.v)
+    ha := atom(q, hi.v)
+    ok := fmt.aprintf("(0 <= %s and %s <= %s and %s <= %s.length())", la, la, ha, ha, rp.value)
+    rp.f = fseq(q, fseq(q, fseq(q, rp.f, lo.f), hi.f), fcond(q, fmt.aprintf("not%s", ok), .Slice_OOB))
+    append(&rp.steps, Rstep{kind = .Range, a = la, b = ha})
+    rp.value = bind(q, fmt.aprintf("(if %s %s.slice(%s, %s) else [])", ok, rp.value, la, ha))
+    rp.type = type_slice(rp.type.elem^)
+}
+
+@(private = "file")
+resolve_place :: proc(q: ^Q, p: Place) -> Rplace {
+    rp := place_root(q, p.root, p.local)
+    for st in p.path {
+        switch st.kind {
+        case .Field:
+            push_field(q, &rp, st.field)
+        case .Index:
+            ie := expr(q, st.index)
+            push_index(q, &rp, ie, st.span)
+        }
+    }
+    return rp
+}
+
+// The place an array / slice valued expression denotes (a variable, field, element or sub-slice of one),
+// evaluating its index and bound expressions in the order expr() would. ok is false for a temporary.
+@(private = "file")
+view_of :: proc(q: ^Q, e: ^Expr) -> (rp: Rplace, ok: bool) {
+    #partial switch n in e.node {
+    case Local_Ref:
+        return place_root(q, .Local, n.id), true
+    case State_Read:
+        return place_root(q, .State, 0), true
+    case Field_Read:
+        rp, ok = view_of(q, n.base)
+        if ok {
+            push_field(q, &rp, n.field)
+        }
+        return
+    case Index_Read:
+        rp, ok = view_of(q, n.base)
+        if ok {
+            push_index(q, &rp, expr(q, n.index), e.span)
+        }
+        return
+    case Slice_Expr:
+        rp, ok = view_of(q, n.base)
+        if ok {
+            lo := Ev{"0", ""}
+            if n.low != nil {
+                lo = expr(q, n.low)
+            }
+            hi := Ev{"", ""}
+            if n.high != nil {
+                hi = expr(q, n.high)
+            } else {
+                hi.v = bind(q, fmt.aprintf("%s.length()", rp.value))
+            }
+            push_range(q, &rp, lo, hi)
+        }
+        return
+    }
+    return {}, false
+}
+
+// New text of the root `base` after writing v at the end of steps.
+@(private = "file")
+lens_set :: proc(q: ^Q, base: string, steps: []Rstep, v: string, span: Source_Span) -> string {
+    if len(steps) == 0 {
+        return v
+    }
+    s := steps[0]
+    rest := steps[1:]
+    switch s.kind {
+    case .Field:
+        inner := lens_set(q, fmt.aprintf("%s.%s", base, qval(s.field)), rest, v, span)
+        return fmt.aprintf("{{ ...%s, %s: %s }}", base, qval(s.field), inner)
+    case .Index:
+        inner := v
+        if len(rest) > 0 {
+            inner = lens_set(q, safe_get(q, base, s.a, s.elem, span), rest, v, span)
+        }
+        return fmt.aprintf("%s.replaceAt(%s, %s)", base, s.a, inner)
+    case .Range:
+        inner := v
+        if len(rest) > 0 {
+            inner = lens_set(q, bind(q, fmt.aprintf("%s.slice(%s, %s)", base, s.a, s.b)), rest, v, span)
+        }
+        return fmt.aprintf("%s.slice(0, %s).concat(%s).concat(%s.slice(%s, %s.length()))", base, s.a, inner, base, s.b, base)
+    }
+    return v
+}
+
+// The write only happens when no fault occurred so far (`fault` is the fault expression, an atom): a faulting
+// call leaves the frame alone, so no out-of-range splice or replaceAt is ever evaluated.
+@(private = "file")
+write_place :: proc(q: ^Q, rp: Rplace, v: string, fault: string, span: Source_Span) {
+    if rp.field == "" {
+        q_diag(q, .E_INTERNAL, span, "write to a read-only parameter reached the Quint emitter")
+        return
+    }
+    upd := lens_set(q, fmt.aprintf("%s.%s", q.frame, rp.field), rp.steps[:], v, span)
+    nf := fresh(q, "f")
+    if fault == "" {
+        w(q, "val %s = {{ ...%s, %s: %s }}", nf, q.frame, rp.field, upd)
+    } else {
+        w(q, "val %s = if (%s) %s else {{ ...%s, %s: %s }}", nf, fany(q, fault), q.frame, q.frame, rp.field, upd)
+    }
+    q.frame = nf
+}
+
+// ---- calls
+
+@(private = "file")
+Call_Arg :: struct {
+    is_borrow: bool,
+    value:     ^Expr,
+    place:     Place,
+}
+
+@(private = "file")
+Call_Out :: struct {
+    call: string, // the bound result of the callee
+    f:    string, // faults of the argument evaluation, then of the call
+}
+
+@(private = "file")
+Wb :: struct {
+    rp:  Rplace,
+    out: string, // field of the callee's result holding the final value
+}
+
+@(private = "file")
+chain_name :: proc(q: ^Q, p: ^Proc_Decl, depth: int) -> string {
+    return fmt.aprintf("%s__d%d", q.qproc[p.name], depth)
+}
+
+@(private = "file")
+out_field :: proc(callee: ^Proc_Decl, i: int) -> string {
+    return fmt.aprintf("o%d_%s", i, callee.locals[i].name)
+}
+
+// Call of `callee`: arguments in order (a borrowed place and a slice written by the callee are resolved
+// once, here), the call itself, then - only meaningful when it did not fault - the final values of the
+// borrows written back into the caller's places, in argument order. `state_text` is the state passed to a
+// state-update callee (or "" with state_place for a borrowed state).
+@(private = "file")
+emit_call :: proc(q: ^Q, callee: ^Proc_Decl, args: []Call_Arg, state_text: string, state_place: ^Place, span: Source_Span) -> Call_Out {
+    f := ""
+    texts := make([dynamic]string)
+    wbs := make([dynamic]Wb)
+    st_text := state_text
+    if state_place != nil {
+        rp := resolve_place(q, state_place^)
+        f = fseq(q, f, rp.f)
+        st_text = rp.value
+        append(&wbs, Wb{rp, "st"})
+    }
+    if st_text != "" {
+        append(&texts, st_text)
+    }
+    for a, i in args {
+        if a.is_borrow {
+            rp := resolve_place(q, a.place)
+            f = fseq(q, f, rp.f)
+            append(&texts, rp.value)
+            append(&wbs, Wb{rp, out_field(callee, i)})
+            continue
+        }
+        if i < callee.param_count && callee.locals[i].type.kind == .Slice && callee.locals[i].mutates {
+            if rp, ok := view_of(q, a.value); ok {
+                f = fseq(q, f, rp.f)
+                append(&texts, rp.value)
+                append(&wbs, Wb{rp, out_field(callee, i)})
+                continue
+            }
+        }
+        r := expr(q, a.value)
+        append(&texts, r.v)
+        f = fseq(q, f, r.f)
+    }
+    name := q.qproc[callee.name]
+    if q.in_chain && callee.is_recursive && q.p.is_recursive && callee.scc_id == q.p.scc_id {
+        // a call inside the strongly connected component: one level deeper, with the caller's measure
+        name = chain_name(q, callee, q.depth + 1)
+        append(&texts, q.cur_m)
+    }
+    text := name
+    if len(texts) > 0 {
+        text = fmt.aprintf("%s(%s)", name, strings.join(texts[:], ", "))
+    }
+    call := bind(q, text)
+    f = fseq(q, f, fmt.aprintf("%s.fault", call))
+    guard := ""
+    if len(wbs) > 0 {
+        guard = bind_fault(q, f)
+    }
+    for wb in wbs {
+        write_place(q, wb.rp, fmt.aprintf("%s.%s", call, wb.out), guard, span)
+    }
+    return {call, f}
+}
+
+// ---- statements
+
 @(private = "file")
 stmts :: proc(q: ^Q, body: []^Stmt, fin: string) -> string {
     cur := fin
@@ -663,7 +1134,7 @@ stmt :: proc(q: ^Q, s: ^Stmt, fin: string) -> string {
     out := ""
     if guard {
         out = fresh(q, "f")
-        w(q, "val %s = if (%s.done) %s else {{", out, fin, fin)
+        w(q, "val %s = if (%s) %s else {{", out, stopped(q, fin), fin)
         q.indent += 1
     }
     q.may_done = false
@@ -683,53 +1154,92 @@ stmt :: proc(q: ^Q, s: ^Stmt, fin: string) -> string {
     return out
 }
 
+// `target = r` on the current frame
+@(private = "file")
+assign_to :: proc(q: ^Q, target: Place, rp: Rplace, r: Ev, span: Source_Span) -> string {
+    if !q.adv {
+        out := fresh(q, "f")
+        fin := q.frame
+        base, root := "", ""
+        if target.root == .State {
+            base = fmt.aprintf("%s.st", fin)
+            root = "st"
+        } else {
+            root = fmt.aprintf("l%d_%s", target.local, q.p.locals[target.local].name)
+            base = fmt.aprintf("%s.%s", fin, root)
+        }
+        upd := update_path(base, place_field_names(target), r.v)
+        if r.f != "" {
+            q.exits = true
+            w(q, "val %s = %s", out, fault_ite(q, r.f, fin, fmt.aprintf("{{ ...%s, %s: %s }}", fin, root, upd)))
+        } else {
+            w(q, "val %s = {{ ...%s, %s: %s }}", out, fin, root, upd)
+        }
+        return out
+    }
+    f := fseq(q, rp.f, r.f)
+    if rp.field == "" {
+        q_diag(q, .E_INTERNAL, span, "assignment to a read-only parameter reached the Quint emitter")
+        return q.frame
+    }
+    cur := q.frame
+    out := fresh(q, "f")
+    upd := lens_set(q, fmt.aprintf("%s.%s", cur, rp.field), rp.steps[:], r.v, span)
+    nf := fmt.aprintf("{{ ...%s, %s: %s }}", cur, rp.field, upd)
+    if f != "" {
+        q.exits = true
+        w(q, "val %s = %s", out, fault_ite(q, f, cur, nf))
+    } else {
+        w(q, "val %s = %s", out, nf)
+    }
+    return out
+}
+
 @(private = "file")
 stmt_body :: proc(q: ^Q, s: ^Stmt, fin: string) -> string {
     switch n in s.node {
     case Local_Decl:
         r := expr(q, n.init)
+        cur := q.frame
         out := fresh(q, "f")
         field := fmt.aprintf("l%d_%s", n.local, q.p.locals[n.local].name)
         if r.f != "" {
             q.exits = true
-            w(q, "val %s = if (%s) %s else {{ ...%s, %s: %s }}", out, r.f, fault_frame(fin), fin, field, r.v)
+            w(q, "val %s = %s", out, fault_ite(q, r.f, cur, fmt.aprintf("{{ ...%s, %s: %s }}", cur, field, r.v)))
         } else {
-            w(q, "val %s = {{ ...%s, %s: %s }}", out, fin, field, r.v)
+            w(q, "val %s = {{ ...%s, %s: %s }}", out, cur, field, r.v)
         }
         return out
     case Assign:
+        // Evaluate the address before the value, including side effects of index expressions.
+        rp: Rplace
+        if q.adv {
+            rp = resolve_place(q, n.target)
+        }
         r := expr(q, n.value)
-        out := fresh(q, "f")
-        base, root := "", ""
-        if n.target.root == .State {
-            base = fmt.aprintf("%s.st", fin)
-            root = "st"
-        } else {
-            root = fmt.aprintf("l%d_%s", n.target.local, q.p.locals[n.target.local].name)
-            base = fmt.aprintf("%s.%s", fin, root)
-        }
-        upd := update_path(base, n.target.path, r.v)
-        if r.f != "" {
-            q.exits = true
-            w(q, "val %s = if (%s) %s else {{ ...%s, %s: %s }}", out, r.f, fault_frame(fin), fin, root, upd)
-        } else {
-            w(q, "val %s = {{ ...%s, %s: %s }}", out, fin, root, upd)
-        }
-        return out
+        return assign_to(q, n.target, rp, r, s.span)
+    case Borrow_Writeback:
+        rp := resolve_place(q, n.target)
+        return assign_to(q, n.target, rp, Ev{local_ref(q, n.local), ""}, s.span)
     case If_Stmt:
         c := expr(q, n.cond)
+        cur := q.frame
         out := fresh(q, "f")
         head := ""
         if c.f != "" {
             q.exits = true
-            head = fmt.aprintf("if (%s) %s else ", c.f, fault_frame(fin))
+            cf := c.f
+            if q.adv {
+                cf = bind_fault(q, c.f)
+            }
+            head = fmt.aprintf("if (%s) %s else ", fany(q, cf), fault_frame_of(q, cur, cf))
         }
         w(q, "val %s = %sif (%s) {{", out, head, c.v)
         q.indent += 1
         before := q.exits
         q.exits = false
         q.may_done = false
-        t := stmts(q, n.then_body, fin)
+        t := stmts(q, n.then_body, cur)
         w(q, "%s", t)
         q.indent -= 1
         then_exits := q.exits
@@ -737,7 +1247,7 @@ stmt_body :: proc(q: ^Q, s: ^Stmt, fin: string) -> string {
         q.indent += 1
         q.exits = false
         q.may_done = false
-        e := stmts(q, n.else_body, fin)
+        e := stmts(q, n.else_body, cur)
         w(q, "%s", e)
         q.indent -= 1
         w(q, "}}")
@@ -745,6 +1255,7 @@ stmt_body :: proc(q: ^Q, s: ^Stmt, fin: string) -> string {
         return out
     case Switch_Stmt:
         sub := expr(q, n.subject)
+        cur := q.frame
         sv := atom(q, sub.v)
         if n.subject.type.kind == .Enum {
             sv = bind(q, fmt.aprintf("%s(%s)", enum_value_fn(q, n.subject.type.name), sv))
@@ -753,7 +1264,11 @@ stmt_body :: proc(q: ^Q, s: ^Stmt, fin: string) -> string {
         head := ""
         if sub.f != "" {
             q.exits = true
-            head = fmt.aprintf("if (%s) %s else ", sub.f, fault_frame(fin))
+            sf := sub.f
+            if q.adv {
+                sf = bind_fault(q, sub.f)
+            }
+            head = fmt.aprintf("if (%s) %s else ", fany(q, sf), fault_frame_of(q, cur, sf))
         }
         // cases never overlap; the default case, when present, is the final else
         cond_of :: proc(sc: Switch_Case, sv: string) -> string {
@@ -787,7 +1302,7 @@ stmt_body :: proc(q: ^Q, s: ^Stmt, fin: string) -> string {
             q.indent += 1
             q.exits = false
             q.may_done = false
-            fb := stmts(q, sc.body, fin)
+            fb := stmts(q, sc.body, cur)
             w(q, "%s", fb)
             any_exits = any_exits || q.exits
             q.indent -= 1
@@ -800,9 +1315,9 @@ stmt_body :: proc(q: ^Q, s: ^Stmt, fin: string) -> string {
         q.indent += 1
         q.exits = false
         q.may_done = false
-        fb := fin
+        fb := cur
         if default_idx >= 0 {
-            fb = stmts(q, n.cases[default_idx].body, fin)
+            fb = stmts(q, n.cases[default_idx].body, cur)
         }
         w(q, "%s", fb)
         any_exits = any_exits || q.exits
@@ -814,51 +1329,325 @@ stmt_body :: proc(q: ^Q, s: ^Stmt, fin: string) -> string {
         out := fresh(q, "f")
         q.exits = true
         if n.value == nil {
-            w(q, "val %s = {{ ...%s, done: true }}", out, fin)
+            w(q, "val %s = {{ ...%s, done: true }}", out, q.frame)
             return out
         }
         r := expr(q, n.value)
+        cur := q.frame
         if r.f != "" {
-            w(q, "val %s = if (%s) %s else {{ ...%s, ret: %s, done: true }}", out, r.f, fault_frame(fin), fin, r.v)
+            w(q, "val %s = %s", out, fault_ite(q, r.f, cur, fmt.aprintf("{{ ...%s, ret: %s, done: true }}", cur, r.v)))
         } else {
-            w(q, "val %s = {{ ...%s, ret: %s, done: true }}", out, fin, r.v)
+            w(q, "val %s = {{ ...%s, ret: %s, done: true }}", out, cur, r.v)
         }
         return out
     case Update_Call:
         callee := find_proc(q.m, n.callee)
-        args := make([dynamic]string)
-        append(&args, fmt.aprintf("%s.st", fin))
-        f := ""
+        cargs := make([dynamic]Call_Arg)
         for a in n.args {
-            r := expr(q, a)
-            append(&args, r.v)
-            f = orf(f, r.f)
+            append(&cargs, Call_Arg{value = a})
         }
-        call := bind(q, fmt.aprintf("%s(%s)", q.qproc[n.callee], strings.join(args[:], ", ")))
-        f = orf(f, fmt.aprintf("%s.fault", call))
+        co := emit_call(q, callee, cargs[:], fmt.aprintf("%s.st", q.frame), nil, s.span)
         q.exits = true
+        cur := q.frame
         out := fresh(q, "f")
         dest := ""
         if n.dest >= 0 && callee.has_result {
-            dest = fmt.aprintf(", l%d_%s: %s.ret", n.dest, q.p.locals[n.dest].name, call)
+            dest = fmt.aprintf(", l%d_%s: %s.ret", n.dest, q.p.locals[n.dest].name, co.call)
         }
-        w(q, "val %s = if (%s) %s else {{ ...%s, st: %s.st%s }}", out, f, fault_frame(fin), fin, call, dest)
+        w(q, "val %s = %s", out, fault_ite(q, co.f, cur, fmt.aprintf("{{ ...%s, st: %s.st%s }}", cur, co.call, dest)))
         return out
+    case Borrow_Call:
+        callee := find_proc(q.m, n.callee)
+        cargs := make([dynamic]Call_Arg)
+        for a in n.args {
+            append(&cargs, Call_Arg{is_borrow = a.is_borrow, value = a.value, place = a.place})
+        }
+        st_place: ^Place
+        st_copy := n.state
+        if n.has_state {
+            st_place = &st_copy
+        }
+        co := emit_call(q, callee, cargs[:], "", st_place, s.span)
+        q.exits = true
+        cur := q.frame
+        out := fresh(q, "f")
+        rest := cur
+        if n.dest >= 0 && callee.has_result {
+            rest = fmt.aprintf("{{ ...%s, l%d_%s: %s.ret }}", cur, n.dest, q.p.locals[n.dest].name, co.call)
+        }
+        w(q, "val %s = %s", out, fault_ite(q, co.f, cur, rest))
+        return out
+    case Call_Stmt:
+        callee := find_proc(q.m, n.callee)
+        cargs := make([dynamic]Call_Arg)
+        for a in n.args {
+            append(&cargs, Call_Arg{value = a})
+        }
+        co := emit_call(q, callee, cargs[:], "", nil, s.span)
+        q.exits = true
+        cur := q.frame
+        out := fresh(q, "f")
+        w(q, "val %s = %s", out, fault_ite(q, co.f, cur, cur))
+        return out
+    case Break_Stmt:
+        q.exits = true
+        out := fresh(q, "f")
+        w(q, "val %s = {{ ...%s, flow: 1 }}", out, q.frame)
+        return out
+    case Continue_Stmt:
+        q.exits = true
+        out := fresh(q, "f")
+        w(q, "val %s = {{ ...%s, flow: 2 }}", out, q.frame)
+        return out
+    case For_Loop_Stmt:
+        return emit_loop(q, n, s.span)
     case Block:
-        return stmts(q, n.body, fin)
+        return stmts(q, n.body, q.frame)
     }
     return fin
+}
+
+// A loop is a fold of exactly K = bound steps over the whole frame (the explicit loop state). One step
+// follows eval.odin: loop finished / stopped -> unchanged; condition; measure >= 0; invariants; body;
+// post; measure decrease. `flow` is 1 once the loop is finished or left by break, 2 after continue.
+// After the K steps a still-true condition is Bound_Exceeded.
+@(private = "file")
+emit_loop :: proc(q: ^Q, n: For_Loop_Stmt, span: Source_Span) -> string {
+    fin := q.frame
+    idx := q.loop_no
+    q.loop_no += 1
+    limit := n.bound.limit
+    note := fmt.aprintf("%s:loop_%d=%d", q.p.name, idx, limit)
+    if !(note in q.noted) {
+        q.noted[note] = true
+        append(&q.bound_notes, note)
+    }
+    out := fresh(q, "f")
+    acc := fresh(q, "f")
+    w(q, "val %s = range(0, %d).foldl(%s, (%s, _) => {{", out, limit, fin, acc)
+    q.indent += 1
+    saved_exits, saved_may := q.exits, q.may_done
+
+    // condition
+    q.frame = acc
+    c := expr(q, n.cond)
+    a1 := fresh(q, "f")
+    branch := fmt.aprintf("if (not(%s)) {{ ...%s, flow: 1 }} else %s", c.v, acc, acc)
+    if c.f != "" {
+        branch = fault_ite(q, c.f, acc, branch)
+    }
+    w(q, "val %s = if (%s.done or %s.flow == 1) %s else %s", a1, acc, acc, acc, branch)
+
+    // measure and invariants of the iteration
+    q.frame = a1
+    m_cur := ""
+    a2 := a1
+    if n.decreases != nil || len(n.invariants) > 0 {
+        chain := a1
+        invs := make([dynamic]Ev)
+        // Odin evaluates arguments even when the invariant procedure does nothing.
+        q.native = true
+        for inv in n.invariants {
+            append(&invs, expr(q, inv))
+        }
+        q.native = false
+        for k := len(invs) - 1; k >= 0; k -= 1 {
+            iv := invs[k]
+            fault := iv.f
+            if q.check_inv {
+                fault = fseq(q, fault, fcond(q, fmt.aprintf("not(%s)", iv.v), .Invariant_Violation))
+            }
+            if fault != "" {
+                chain = fault_ite(q, fault, a1, chain)
+            }
+        }
+        if n.decreases != nil {
+            q.exact = true
+            mv := expr(q, n.decreases)
+            q.exact = false
+            m_cur = atom(q, mv.v)
+            chain = fault_ite(q, fseq(q, mv.f, fcond(q, fmt.aprintf("%s < 0", m_cur), .Measure_Negative)), a1, chain)
+        }
+        a2 = fresh(q, "f")
+        w(q, "val %s = if (%s) %s else %s", a2, stopped(q, a1), a1, chain)
+    }
+
+    // body, then post
+    q.exits = false
+    q.may_done = true
+    b := stmts(q, n.body, a2)
+    p0 := fresh(q, "f")
+    w(q, "val %s = if (%s.done or %s.flow == 1) %s else {{ ...%s, flow: 0 }}", p0, b, b, b, b)
+    q.may_done = true
+    p := stmts(q, n.post, p0)
+    res := p
+    if n.decreases != nil {
+        q.frame = p
+        q.exact = true
+        mn := expr(q, n.decreases)
+        q.exact = false
+        nm := atom(q, mn.v)
+        // A fault here is observable only if the next iteration actually runs.
+        not_decreasing := fmt.aprintf("not(%s < %s)", nm, m_cur)
+        if mn.f != "" {
+            not_decreasing = fmt.aprintf("(not(%s) and %s)", fany(q, mn.f), not_decreasing)
+        }
+        chk := fault_ite(q, fcond(q, not_decreasing, .Measure_Not_Decreasing), p, p)
+        res = fresh(q, "f")
+        w(q, "val %s = if (%s.done or %s.flow == 1) %s else %s", res, p, p, p, chk)
+    }
+    w(q, "%s", res)
+    q.indent -= 1
+    w(q, "}})")
+
+    // the condition still holds after K iterations: the bound is exceeded
+    q.frame = out
+    c2 := expr(q, n.cond)
+    over := fmt.aprintf("if (%s) {{ ...%s, done: true, fault: \"Bound_Exceeded\" }} else %s", c2.v, out, out)
+    if c2.f != "" {
+        over = fault_ite(q, c2.f, out, over)
+    }
+    done := fresh(q, "f")
+    w(q, "val %s = if (%s.done) %s else if (%s.flow == 1) {{ ...%s, flow: 0 }} else %s", done, out, out, out, out, over)
+    q.exits = true
+    q.may_done = saved_may
+    _ = saved_exits
+    return done
 }
 
 // ---------------------------------------------------------------- procedures
 
 @(private = "file")
-emit_proc :: proc(q: ^Q, p: ^Proc_Decl) {
+Scan :: struct {
+    q:       ^Q,
+    p:       ^Proc_Decl,
+    out:     ^map[int]bool,
+    has_loop: bool,
+}
+
+// the parameter at the root of an array / slice valued expression, or -1
+@(private = "file")
+root_param :: proc(p: ^Proc_Decl, e: ^Expr) -> int {
+    if e == nil {
+        return -1
+    }
+    #partial switch n in e.node {
+    case Local_Ref:
+        return n.id if n.id < p.param_count else -1
+    case Field_Read:
+        return root_param(p, n.base)
+    case Index_Read:
+        return root_param(p, n.base)
+    case Slice_Expr:
+        return root_param(p, n.base)
+    }
+    return -1
+}
+
+@(private = "file")
+mark_place :: proc(sc: ^Scan, pl: Place) {
+    if pl.root == .Local && pl.local < sc.p.param_count {
+        sc.out[pl.local] = true
+    }
+}
+
+@(private = "file")
+scan_expr_cb :: proc(e: ^Expr, data: rawptr) {
+    sc := cast(^Scan)data
+    if c, ok := e.node.(Call); ok {
+        callee := find_proc(sc.q.m, c.callee)
+        for a, i in c.args {
+            if callee != nil && i < callee.param_count && callee.locals[i].type.kind == .Slice && callee.locals[i].mutates {
+                if id := root_param(sc.p, a); id >= 0 {
+                    sc.out[id] = true
+                }
+            }
+        }
+    }
+}
+
+@(private = "file")
+scan_stmt_cb :: proc(s: ^Stmt, data: rawptr) {
+    sc := cast(^Scan)data
+    #partial switch n in s.node {
+    case Assign:
+        mark_place(sc, n.target)
+    case Borrow_Writeback:
+        mark_place(sc, n.target)
+    case For_Loop_Stmt:
+        sc.has_loop = true
+    case Borrow_Call:
+        if n.has_state {
+            mark_place(sc, n.state)
+        }
+        callee := find_proc(sc.q.m, n.callee)
+        for a, i in n.args {
+            if a.is_borrow {
+                mark_place(sc, a.place)
+            } else if callee != nil && i < callee.param_count && callee.locals[i].type.kind == .Slice && callee.locals[i].mutates {
+                if id := root_param(sc.p, a.value); id >= 0 {
+                    sc.out[id] = true
+                }
+            }
+        }
+    case Call_Stmt:
+        callee := find_proc(sc.q.m, n.callee)
+        for a, i in n.args {
+            if callee != nil && i < callee.param_count && callee.locals[i].type.kind == .Slice && callee.locals[i].mutates {
+                if id := root_param(sc.p, a); id >= 0 {
+                    sc.out[id] = true
+                }
+            }
+        }
+    case Update_Call:
+        callee := find_proc(sc.q.m, n.callee)
+        for a, i in n.args {
+            if callee != nil && i < callee.param_count && callee.locals[i].type.kind == .Slice && callee.locals[i].mutates {
+                if id := root_param(sc.p, a); id >= 0 {
+                    sc.out[id] = true
+                }
+            }
+        }
+    }
+}
+
+// Parameters that live in the frame: pointer and mutable slice parameters and every parameter a place of
+// the body is rooted at. Also whether the body has a loop (frames then carry `flow`).
+@(private = "file")
+scan_proc :: proc(q: ^Q, p: ^Proc_Decl) -> (params: map[int]bool, has_loop: bool) {
+    params = make(map[int]bool)
+    for i in 0 ..< p.param_count {
+        if i < len(p.param_modes) && (p.param_modes[i] == .Mut_Ptr || p.param_modes[i] == .Mut_Slice) {
+            params[i] = true
+        }
+        if p.locals[i].mutates {
+            params[i] = true
+        }
+    }
+    sc := Scan{q = q, p = p, out = &params}
+    walk_stmts(p.body, &sc, scan_expr_cb)
+    visit_stmts(p.body, &sc, scan_stmt_cb)
+    return params, sc.has_loop
+}
+
+// Emit one definition of procedure p. depth < 0: an ordinary procedure; depth >= 0: the definition of a
+// recursive procedure at that call depth inside its strongly connected component (see emit_rec_unit);
+// wrapper: the entry `p(args)` of a recursive procedure, `p__d0(args)`.
+@(private = "file")
+emit_proc :: proc(q: ^Q, p: ^Proc_Decl, depth: int, wrapper := false) {
     q.p = p
     q.tmp = 0
     q.pnames = make(map[int]string)
     q.may_done = false
     q.exits = false
+    q.in_chain = depth >= 0 && !wrapper
+    q.depth = depth
+    q.loop_no = 0
+    q.cur_m = ""
+    q.exact = false
+    has_loop := false
+    q.frame_params, has_loop = scan_proc(q, p)
+    q.uses_flow = q.adv && has_loop
     b: strings.Builder
     old := q.b
     q.b = b
@@ -883,31 +1672,97 @@ emit_proc :: proc(q: ^Q, p: ^Proc_Decl) {
         q.pnames[i] = name
         append(&params, fmt.aprintf("%s: %s", name, qtype_of(q, loc.type)))
     }
+    m_caller := ""
+    if depth >= 1 && !wrapper {
+        m_caller = "m_caller"
+        for (m_caller in q.taken) || (m_caller in taken) || m_caller == "state_in" {
+            m_caller = strings.concatenate({"p_", m_caller})
+        }
+        append(&params, fmt.aprintf("%s: int", m_caller))
+    }
 
-    // frame
-    fields := make([dynamic]string)
-    if p.kind == .State_Update {
-        append(&fields, "st: state_in")
+    fault_zero := "\"\"" if q.adv else "false"
+    last := ""
+    if wrapper {
+        names := make([dynamic]string)
+        if p.kind == .State_Update {
+            append(&names, "state_in")
+        }
+        for i in 0 ..< p.param_count {
+            append(&names, q.pnames[i])
+        }
+        target := chain_name(q, p, 0)
+        if len(names) > 0 {
+            target = fmt.aprintf("%s(%s)", target, strings.join(names[:], ", "))
+        }
+        w(q, "%s", target)
+    } else {
+        // frame
+        fields := make([dynamic]string)
+        if p.kind == .State_Update {
+            append(&fields, "st: state_in")
+        }
+        append(&fields, "done: false", fmt.aprintf("fault: %s", fault_zero))
+        if p.has_result {
+            append(&fields, fmt.aprintf("ret: %s", zero_expr(q, p.result, p.span)))
+        }
+        if q.uses_flow {
+            append(&fields, "flow: 0")
+        }
+        for i in 0 ..< p.param_count {
+            if i in q.frame_params {
+                append(&fields, fmt.aprintf("l%d_%s: %s", i, p.locals[i].name, q.pnames[i]))
+            }
+        }
+        for loc in p.locals[p.param_count:] {
+            append(&fields, fmt.aprintf("l%d_%s: %s", loc.id, loc.name, zero_expr(q, loc.type, p.span)))
+        }
+        w(q, "val f0 = {{ %s }}", strings.join(fields[:], ", "))
+        start := "f0"
+        run_body := true
+        if p.decreases != nil {
+            // entry checks of a procedure with a measure (eval.odin exec_proc), in exact integers:
+            //   measure < 0 -> Measure_Negative; inside the component not smaller than the caller's ->
+            //   Measure_Not_Decreasing; deeper than spec.bound(D) -> Bound_Exceeded
+            q.frame = "f0"
+            q.exact = true
+            mv := expr(q, p.decreases)
+            q.exact = false
+            m := atom(q, mv.v)
+            q.cur_m = m
+            chain := "f0"
+            if depth >= 1 {
+                if p.rec_bound.kind != .None && u64(depth - 1) >= p.rec_bound.limit {
+                    chain = fault_frame_of(q, "f0", "\"Bound_Exceeded\"")
+                    run_body = false
+                }
+                chain = fault_ite(q, fcond(q, fmt.aprintf("not(%s < %s)", m, m_caller), .Measure_Not_Decreasing), "f0", chain)
+            }
+            chain = fault_ite(q, fseq(q, mv.f, fcond(q, fmt.aprintf("%s < 0", m), .Measure_Negative)), "f0", chain)
+            w(q, "val f1 = %s", chain)
+            start = "f1"
+            q.may_done = true
+        }
+        last = start
+        if run_body {
+            last = stmts(q, p.body, start)
+        }
+        res := make([dynamic]string)
+        if p.kind == .State_Update {
+            // a faulted update commits nothing (ir/eval.odin call_proc): roll back to the input state
+            append(&res, fmt.aprintf("st: if (%s) state_in else %s.st", fany(q, fmt.aprintf("%s.fault", last)), last))
+        }
+        if p.has_result {
+            append(&res, fmt.aprintf("ret: %s.ret", last))
+        }
+        for i in 0 ..< len(p.param_modes) {
+            if p.param_modes[i] == .Mut_Ptr || p.param_modes[i] == .Mut_Slice {
+                append(&res, fmt.aprintf("o%d_%s: %s.l%d_%s", i, p.locals[i].name, last, i, p.locals[i].name))
+            }
+        }
+        append(&res, fmt.aprintf("fault: %s.fault", last))
+        w(q, "{{ %s }}", strings.join(res[:], ", "))
     }
-    append(&fields, "done: false", "fault: false")
-    if p.has_result {
-        append(&fields, fmt.aprintf("ret: %s", zero_expr(q, p.result, p.span)))
-    }
-    for loc in p.locals[p.param_count:] {
-        append(&fields, fmt.aprintf("l%d_%s: %s", loc.id, loc.name, zero_expr(q, loc.type, p.span)))
-    }
-    w(q, "val f0 = {{ %s }}", strings.join(fields[:], ", "))
-    last := stmts(q, p.body, "f0")
-    res := make([dynamic]string)
-    if p.kind == .State_Update {
-        // a faulted update commits nothing (ir/eval.odin call_proc): roll back to the input state
-        append(&res, fmt.aprintf("st: if (%s.fault) state_in else %s.st", last, last))
-    }
-    if p.has_result {
-        append(&res, fmt.aprintf("ret: %s.ret", last))
-    }
-    append(&res, fmt.aprintf("fault: %s.fault", last))
-    w(q, "{{ %s }}", strings.join(res[:], ", "))
     body := strings.to_string(q.b)
     q.b = old
     q.indent = 1
@@ -919,41 +1774,102 @@ emit_proc :: proc(q: ^Q, p: ^Proc_Decl) {
     if p.has_result {
         append(&rtype, fmt.aprintf("ret: %s", qtype_of(q, p.result)))
     }
-    append(&rtype, "fault: bool")
-    w(q, "// %s:%d:%d", p.span.file, p.span.start_line, p.span.start_col)
+    for i in 0 ..< len(p.param_modes) {
+        if p.param_modes[i] == .Mut_Ptr || p.param_modes[i] == .Mut_Slice {
+            append(&rtype, fmt.aprintf("o%d_%s: %s", i, p.locals[i].name, qtype_of(q, p.locals[i].type)))
+        }
+    }
+    append(&rtype, fmt.aprintf("fault: %s", "str" if q.adv else "bool"))
+    name := q.qproc[p.name]
+    if depth >= 0 && !wrapper {
+        name = chain_name(q, p, depth)
+    }
+    if depth >= 0 && !wrapper {
+        w(q, "// %s at call depth %d of its component", p.name, depth)
+    } else {
+        w(q, "// %s:%d:%d", p.span.file, p.span.start_line, p.span.start_col)
+    }
     if p.mode == .Checked {
         w(q, "// overflow mode: checked (arithmetic that leaves the type range sets fault)")
     }
     if len(params) == 0 {
         // Quint reads `def f(): T` as a value, so a parameterless procedure is one
-        w(q, "pure val %s: {{ %s }} = {{", q.qproc[p.name], strings.join(rtype[:], ", "))
+        w(q, "pure val %s: {{ %s }} = {{", name, strings.join(rtype[:], ", "))
     } else {
-        w(q, "pure def %s(%s): {{ %s }} = {{", q.qproc[p.name], strings.join(params[:], ", "), strings.join(rtype[:], ", "))
+        w(q, "pure def %s(%s): {{ %s }} = {{", name, strings.join(params[:], ", "), strings.join(rtype[:], ", "))
     }
     strings.write_string(&q.b, body)
     w(q, "}}")
     w(q, "")
 }
 
-// Procedures in callee-first order (the call graph is acyclic).
+// A strongly connected component of recursive procedures: depth-indexed definitions p__d0 .. p__dD (D+1 =
+// the deepest level, which only checks the measure and then reports Bound_Exceeded), each calling the next
+// level, so no definition is recursive (Quint has no recursion). p__dk is entered by a call from level k-1
+// with the caller's measure. Levels are emitted deepest first because a definition must precede its use.
 @(private = "file")
-order_procs :: proc(m: ^Module) -> []^Proc_Decl {
-    out := make([dynamic]^Proc_Decl)
+emit_rec_unit :: proc(q: ^Q, members: []^Proc_Decl) {
+    dmax := u64(0)
+    for p in members {
+        dmax = max(dmax, p.rec_bound.limit)
+        note := fmt.aprintf("%s:rec=%d", p.name, p.rec_bound.limit)
+        append(&q.bound_notes, note)
+    }
+    top := int(dmax) + 1
+    for k := top; k >= 0; k -= 1 {
+        for p in members {
+            emit_proc(q, p, k)
+        }
+    }
+    for p in members {
+        emit_proc(q, p, 0, true)
+    }
+}
+
+@(private = "file")
+unit_key :: proc(p: ^Proc_Decl) -> string {
+    if p.is_recursive {
+        return fmt.tprintf("scc:%d", p.scc_id)
+    }
+    return p.name
+}
+
+// Units of procedures callee-first: a recursive component is one unit (the call graph between units is
+// acyclic).
+@(private = "file")
+order_units :: proc(m: ^Module) -> [][]^Proc_Decl {
+    units := make(map[string][dynamic]^Proc_Decl)
+    for &p in m.procs {
+        if !p.valid {
+            continue
+        }
+        k := unit_key(&p)
+        arr := units[k]
+        append(&arr, &p)
+        units[k] = arr
+    }
+    out := make([dynamic][]^Proc_Decl)
     seen := make(map[string]bool)
-    visit :: proc(m: ^Module, p: ^Proc_Decl, seen: ^map[string]bool, out: ^[dynamic]^Proc_Decl) {
-        if p.name in seen^ {
+    visit :: proc(m: ^Module, key: string, units: ^map[string][dynamic]^Proc_Decl, seen: ^map[string]bool, out: ^[dynamic][]^Proc_Decl) {
+        if key in seen^ {
             return
         }
-        seen^[p.name] = true
-        for cs in p.callees {
-            if c := find_proc(m, cs.callee); c != nil {
-                visit(m, c, seen, out)
+        seen^[key] = true
+        members := units^[key]
+        for p in members {
+            for cs in p.callees {
+                if c := find_proc(m, cs.callee); c != nil && unit_key(c) != key {
+                    visit(m, unit_key(c), units, seen, out)
+                }
             }
         }
-        append(out, p)
+        append(out, members[:])
     }
     for &p in m.procs {
-        visit(m, &p, &seen, &out)
+        if !p.valid {
+            continue
+        }
+        visit(m, unit_key(&p), &units, &seen, &out)
     }
     return out[:]
 }
@@ -977,8 +1893,14 @@ extract_quint :: proc(m: ^Module, opts: Quint_Options, allocator := context.allo
     if !module_ok(m) {
         return "", m.diags[:], false
     }
+    if gate := backend_gate(m, "Quint"); len(gate) > 0 {
+        return "", gate, false
+    }
     q := new(Q)
     q.m = m
+    q.adv = module_is_advanced(m)
+    q.check_inv = opts.check_invariants
+    q.noted = make(map[string]bool)
     q.used = make(map[string]bool)
     q.used_enum = make(map[string]bool)
     q.taken = make(map[string]string)
@@ -1074,6 +1996,20 @@ extract_quint :: proc(m: ^Module, opts: Quint_Options, allocator := context.allo
         q.qproc[p.name] = n
         claim(q, n, fmt.aprintf("procedure %s", p.name), p.span)
     }
+    // depth-indexed definitions of recursive components
+    scc_depth := make(map[int]u64)
+    for &p in m.procs {
+        if p.is_recursive {
+            scc_depth[p.scc_id] = max(scc_depth[p.scc_id], p.rec_bound.limit)
+        }
+    }
+    for &p in m.procs {
+        if p.is_recursive {
+            for k in 0 ..= int(scc_depth[p.scc_id]) + 1 {
+                claim(q, chain_name(q, &p, k), fmt.aprintf("depth %d of procedure %s", k, p.name), p.span)
+            }
+        }
+    }
     if len(q.diags) > 0 {
         return "", q.diags[:], false
     }
@@ -1114,8 +2050,12 @@ extract_quint :: proc(m: ^Module, opts: Quint_Options, allocator := context.allo
 
     procs: strings.Builder
     q.b = procs
-    for p in order_procs(m) {
-        emit_proc(q, p)
+    for unit in order_units(m) {
+        if unit[0].is_recursive {
+            emit_rec_unit(q, unit)
+        } else {
+            emit_proc(q, unit[0], -1)
+        }
     }
     proc_text := strings.to_string(q.b)
     if len(q.diags) > 0 {
@@ -1144,6 +2084,19 @@ extract_quint :: proc(m: ^Module, opts: Quint_Options, allocator := context.allo
         fmt.sbprintf(&hdr, "// source-file: %s sha256=%s\n", f.name, f.sha256)
     }
     fmt.sbprintf(&hdr, "// overflow-default: %s\n", "checked" if m.default_mode == .Checked else "wrap")
+    if len(opts.cli_bounds) > 0 {
+        parts := make([dynamic]string)
+        for b in opts.cli_bounds {
+            append(&parts, fmt.aprintf("%s=%d", b.proc_name, b.limit))
+        }
+        fmt.sbprintf(&hdr, "// cli-bounds: %s\n", strings.join(parts[:], " "))
+    }
+    if len(q.bound_notes) > 0 {
+        fmt.sbprintf(&hdr, "// explicit-bounds: %s\n", strings.join(q.bound_notes[:], " "))
+    }
+    if q.adv {
+        fmt.sbprintf(&hdr, "// faults: str (Fault_Kind name, \"\" = none); invariants: %s\n", "checked" if q.check_inv else "not checked")
+    }
     fmt.sbprintf(&hdr, "// body-sha256: %s\n", sha256_hex(body_text))
     return strings.concatenate({strings.to_string(hdr), body_text}), nil, true
 }
