@@ -11,6 +11,16 @@
     "mise"
   ],
   "variables": {
+    "GITHUB_REPOSITORY": {
+      "type": "string",
+      "description": "Variable GITHUB_REPOSITORY",
+      "default": "user/repo"
+    },
+    "HOMEBREW_TAP": {
+      "type": "string",
+      "description": "Variable HOMEBREW_TAP",
+      "default": "user/tap"
+    },
     "PROJECT_NAME": {
       "type": "string",
       "description": "Project name",
@@ -22,9 +32,10 @@
       ".git",
       ".DS_Store",
       ".raven",
-      "_apalache-out"
+      "_apalache-out",
+      "bin"
     ],
     "include_dotfiles": true
   },
-  "hash": "f404b83f0bad3c3a692da6816467bfc934f1542af2917cbda2aa425b3ae59c2d"
+  "hash": "b9e80133b12802b62f4013ca4c4b264049648a4e38047ecbb2c691537b63fc10"
 }

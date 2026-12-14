@@ -1,4 +1,5 @@
 [tools]
+python = "3.13.18"
 odin = "dev-2026-12"
 node = "24.22.1"
 java = "temurin-21.0.13.1+2.0.LTS"
@@ -20,30 +21,35 @@ linux-arm64 = { asset_pattern = "lean-*-linux_aarch64.tar.zst" }
 windows-x64 = { asset_pattern = "lean-*-windows.tar.zst" }
 
 [env]
-_.path = ["./bin"]
+_.path = ["./scripts"]
+
+[tasks.odin]
+description = "Build, run, or test an Odin package with output outside the checkout"
+raw_args = true
+run = "python scripts/odin-build.py"
 
 [tasks.build]
-run = "bin/raven-lean build"
+run = "scripts/raven-lean build"
 
 [tasks.run]
-run = "bin/raven-lean run"
+run = "scripts/raven-lean run"
 
 [tasks.verify]
-run = "bin/raven verify"
+run = "scripts/raven verify"
 
 [tasks.test]
-run = ["bin/raven verify", "bash tests/negative.sh"]
+run = ["scripts/raven verify", "bash tests/negative.sh"]
 
 [tasks.prove]
-run = "bin/raven-lean prove"
+run = "scripts/raven-lean prove"
 
 [tasks.replay]
-run = "bin/raven-quint test"
+run = "scripts/raven-quint test"
 
 [tasks.model]
-run = "bin/raven-quint verify specs/counter.qnt --backend tlc --invariant safe"
+run = "scripts/raven-quint verify specs/counter.qnt --backend tlc --invariant safe"
 
 [tasks."verify:lean"]
 description = "Check the verified core or a standalone Lean proof"
 usage = 'arg "[file]" help="Lean proof file" default="proofs/Verified.lean"'
-run = 'bin/raven-lean prove "$usage_file"'
+run = 'scripts/raven-lean prove "$usage_file"'

@@ -11,8 +11,28 @@ mise run test
 
 The first model check downloads Apalache and TLC through Quint. Use
 `mise run verify` for model checking, replay and native proof integration.
-`mise run test` also checks failure handling. Commands under bin are on the
+`mise run test` also checks failure handling. Commands under scripts are on the
 mise PATH. Prefix commands with `mise exec --` outside an activated shell.
+
+## Odin build output
+
+Use the `odin` mise task for standalone Odin packages. It sends executables,
+test binaries, and libraries to `~/.builds/odin/<package>-<path-hash>/`. The hash
+comes from the absolute package path so separate checkouts and same-named
+packages get separate directories. Set `ODIN_BUILD_ROOT` to use another root.
+
+```sh
+mise run odin build replay
+mise run odin test path/to/package
+mise run odin build path/to/library -build-mode:static
+mise run odin build path/to/library -build-mode:shared
+```
+
+Use `mise run odin run path/to/package` to run a program, or
+`mise run odin -- run path/to/package -- arg1` to pass it an argument.
+Odin removes executables from `run` and `test` after they finish unless you pass
+`-keep-executable`. Raven verification uses `.raven/` for its integration
+outputs and traces.
 
 ## Quint to Odin
 

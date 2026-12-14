@@ -5,3 +5,6 @@ and raven-lean for verified algorithms. Work from a reviewed invariant or theore
 implement the smallest change that satisfies it, then run `mise run test`.
 Keep generated traces and binaries under .raven. Check in a minimized failing
 trace under tests when it becomes a regression test.
+
+Use the homebrew-release skill for Odin CLI archives, GitHub Releases for
+Homebrew, tap formula updates and installation checks.

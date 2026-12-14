@@ -28,6 +28,6 @@ expect_failure 'step 1 action add' .raven/replay "$dir/bad.json"
 echo '{"states":[]}' > "$dir/bad.json"
 expect_failure 'missing states' .raven/replay "$dir/bad.json"
 echo 'theorem unfinished : False := by sorry' > "$dir/Bad.lean"
-expect_failure 'sorry' bin/raven-lean prove "$dir/Bad.lean"
+expect_failure 'sorry' scripts/raven-lean prove "$dir/Bad.lean"
 sed 's/value <= 10/value < 0/' specs/counter.qnt > "$dir/counter.qnt"
-expect_failure 'violation|invariant' bin/raven-quint simulate "$dir/counter.qnt" safe 1 2 42
+expect_failure 'violation|invariant' scripts/raven-quint simulate "$dir/counter.qnt" safe 1 2 42
