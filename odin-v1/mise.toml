@@ -21,7 +21,7 @@ linux-arm64 = { asset_pattern = "lean-*-linux_aarch64.tar.zst" }
 windows-x64 = { asset_pattern = "lean-*-windows.tar.zst" }
 
 [env]
-_.path = ["./scripts"]
+_.path = ["./bin"]
 
 [tasks.odin]
 description = "Build, run, or test an Odin package with output outside the checkout"
@@ -29,27 +29,67 @@ raw_args = true
 run = "python scripts/odin-build.py"
 
 [tasks.build]
-run = "scripts/raven-lean build"
+depends = ["build:cli"]
+run = "bin/raven-lean build"
 
 [tasks.run]
-run = "scripts/raven-lean run"
+depends = ["build:cli"]
+run = "bin/raven-lean run"
 
 [tasks.verify]
-run = "scripts/raven verify"
+depends = ["build:cli"]
+run = "bin/raven verify"
 
 [tasks.test]
-run = ["scripts/raven verify", "bash tests/negative.sh"]
+depends = ["build:cli"]
+run = [
+  "bin/raven verify",
+  "python tests/negative.py",
+  "bin/raven-ir extract-quint examples/gate_controller -o .raven/gate.qnt",
+  "bin/raven-quint check .raven/gate.qnt",
+  "bin/raven-ir extract-lean examples/gate_controller -o .raven/Gate.lean",
+  "bin/raven-lean olean .raven/Gate.lean",
+]
+
+[tasks."test:itf"]
+depends = ["build:cli"]
+description = "Stage 2: strict ITF decoder, unit tests and real Quint traces"
+run = "python tests/stage2_itf.py"
+
+[tasks."test:quint"]
+depends = ["build:cli"]
+description = "Stage 3: codegen, typed drivers, mutants and shrinking"
+run = "python tests/stage3_quint_connect.py"
 
 [tasks.prove]
-run = "scripts/raven-lean prove"
+depends = ["build:cli"]
+run = "bin/raven-lean prove"
 
 [tasks.replay]
-run = "scripts/raven-quint test"
+depends = ["build:cli"]
+run = "bin/raven-quint test"
 
 [tasks.model]
-run = "scripts/raven-quint verify specs/counter.qnt --backend tlc --invariant safe"
+depends = ["build:cli"]
+run = "bin/raven-quint verify specs/counter.qnt --backend tlc --invariant safe"
 
 [tasks."verify:lean"]
+depends = ["build:cli"]
 description = "Check the verified core or a standalone Lean proof"
 usage = 'arg "[file]" help="Lean proof file" default="proofs/Verified.lean"'
-run = 'scripts/raven-lean prove "$usage_file"'
+run = 'bin/raven-lean prove "$usage_file"'
+
+# Native CLI (cli/): one binary plus raven-ir / raven-lean / raven-quint aliases in ignored bin/.
+[tasks."build:cli"]
+description = "Build bin/raven and its alias links from cli/ (clean-checkout bootstrap)"
+sources = ["cli/*.odin"]
+outputs = ["bin/raven", "bin/raven-ir", "bin/raven-lean", "bin/raven-quint"]
+run = [
+  "odin build cli -out:cli/raven-boot",
+  "cli/raven-boot install bin",
+]
+
+[tasks."build:ir"]
+description = "Build the IR worker .raven/raven-ir when ir/ changed (content fingerprint)"
+depends = ["build:cli"]
+run = "bin/raven ir build-worker"
