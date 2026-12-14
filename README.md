@@ -25,6 +25,7 @@ ign checkout github.com/tacogips/ign-template/go-v1 ./my-project
 | `go-v1` | Go project with mise configuration, Claude Code configuration |
 | `general-v1` | General investigation workspace with browser tooling and reusable agent skills |
 | `ios-app-v1` | SwiftUI iOS app with SwiftPM modules, Xcode project wrapper, simulator checks, and iOS archive/export helpers |
+| `odin-v1` | Odin with mise, Raven, Quint model checking and Lean 4 native proofs |
 | `python-v1` | Modern Python project with uv, src layout, Ruff, and pytest |
 | `swift-v1` | SwiftPM project with mise, Homebrew formula, and macOS Cask release support |
 | `tauri-v1` | Tauri desktop app with Bun, Vite, TypeScript, Rust, and mise configuration |
@@ -50,6 +51,7 @@ ign checkout github.com/tacogips/ign-template/go-v1 ./my-project
 ign checkout github.com/tacogips/ign-template/general-v1 ./my-investigation
 ign checkout github.com/tacogips/ign-template/ios-app-v1 ./my-ios-app
 ign checkout github.com/tacogips/ign-template/python-v1 ./my-python-project
+ign checkout github.com/tacogips/ign-template/odin-v1 ./my-odin-project
 ign checkout github.com/tacogips/ign-template/swift-v1 ./my-swift-project
 ign checkout github.com/tacogips/ign-template/tauri-v1 ./my-tauri-app
 
@@ -92,6 +94,7 @@ template's native toolchain.
 | `general-v1` | Standalone Lean proofs require no Node.js or browser dependencies |
 | `go-v1` | Go and the project's Go modules via `mise run test` |
 | `ios-app-v1` | Xcode and the iOS SDK for `mise run build:app` and simulator checks |
+| `odin-v1` | Xcode command line tools on macOS, Odin, Quint, Java and Lean via `mise run test` |
 | `python-v1` | Python, uv, and pytest via `mise run test` |
 | `rust-v1` | Rust and Cargo via `mise run test-cargo`, or cargo-nextest via `mise run test` |
 | `swift-v1` | Swift and SwiftPM via `mise run test` |

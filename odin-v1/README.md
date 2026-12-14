@@ -1,0 +1,58 @@
+# @ign-var:PROJECT_NAME={current_dir}@
+
+Proof-driven Odin starter for macOS with Xcode command line tools and mise.
+Run from the project root. Review the configuration before trusting it.
+
+```sh
+mise trust
+mise install
+mise run test
+```
+
+The first model check downloads Apalache and TLC through Quint. Use
+`mise run verify` for model checking, replay and native proof integration.
+`mise run test` also checks failure handling. Commands under bin are on the
+mise PATH. Prefix commands with `mise exec --` outside an activated shell.
+
+## Quint to Odin
+
+```sh
+raven-quint check specs/counter.qnt
+raven-quint verify specs/counter.qnt --backend tlc --invariant safe
+raven-quint simulate specs/counter.qnt safe 10 30 42
+raven-quint test specs/counter.qnt safe 10 30 42
+```
+
+The last three arguments select trace count, step bound and seed. Each run
+prints a fresh directory. Use `raven-quint replay PATH.itf.json` to repeat a
+trace or `raven-quint shrink PATH.itf.json NEW.itf.json` to save the shortest
+failing prefix of a deterministic step mismatch. The original stays intact.
+
+The counter saturates at ten and resets to zero. In replay/main.odin, register
+callbacks in a quint-odin Model parameterized by your state type. The selector
+names a string field of each ITF state. The first operation must be init.
+Callbacks consume inputs from the current row. The comparator checks the
+independently computed state on every row. Use q.integer for signed 64-bit
+integers including ITF #bigint. Other values are raw Odin JSON unions.
+Set RAVEN_RUNNER to select another runner package. TLC checks the model.
+Replay checks only the sampled executions of the implementation.
+
+## Lean to Odin
+
+```sh
+raven-lean prove proofs/Verified.lean
+raven-lean bindings
+raven-lean build
+raven-lean run
+```
+
+The example proves an upper bound and preservation below the limit for UInt32
+clamp. Odin calls the compiled function after Lean initialization. The ABI
+generator accepts raven_ exports with unsigned 8/16/32/64-bit scalar C types.
+Review generated lean-odin/lean.odin when signatures change. Build rejects
+stale bindings. Use relative alphanumeric module paths and a single standalone
+Lean module. The local executable uses the project library and pinned Lean
+runtime. Rebuild after moving the checkout. The proof covers the Lean function.
+The host, compiler, FFI and memory management remain trusted.
+
+Use `raven quint` and `raven lean` as aliases, or `raven verify` to run both.

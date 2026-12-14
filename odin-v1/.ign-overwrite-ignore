@@ -1,0 +1,11 @@
+README.md
+AGENTS.md
+src/
+counter/
+proofs/
+specs/
+replay/
+tests/
+mise.toml
+.github/
+.gitignore

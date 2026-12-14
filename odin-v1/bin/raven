@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+set -euo pipefail
+export PATH="$(cd "$(dirname "$0")" && pwd):$PATH"
+case "${1:-help}" in
+  quint|lean) tool=raven-$1; shift; exec "$tool" "$@" ;;
+  verify)
+    raven-quint check
+    raven-quint verify specs/counter.qnt --backend tlc --invariant safe
+    raven-quint test
+    raven-lean run ;;
+  help|--help) echo 'raven verify | quint --help | lean --help' ;;
+  *) exit 2 ;;
+esac

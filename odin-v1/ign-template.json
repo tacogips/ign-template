@@ -1,0 +1,30 @@
+{
+  "name": "odin-v1",
+  "version": "1.0.0",
+  "description": "Odin with Raven, Quint ITF replay and Lean 4 native proofs",
+  "author": "tacogips",
+  "repository": "https://github.com/tacogips/ign-template",
+  "tags": [
+    "odin",
+    "quint",
+    "lean",
+    "mise"
+  ],
+  "variables": {
+    "PROJECT_NAME": {
+      "type": "string",
+      "description": "Project name",
+      "default": "{current_dir}"
+    }
+  },
+  "settings": {
+    "ignore_patterns": [
+      ".git",
+      ".DS_Store",
+      ".raven",
+      "_apalache-out"
+    ],
+    "include_dotfiles": true
+  },
+  "hash": "f404b83f0bad3c3a692da6816467bfc934f1542af2917cbda2aa425b3ae59c2d"
+}
