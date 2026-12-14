@@ -41,7 +41,7 @@ depends = ["build:cli"]
 run = "bin/raven verify"
 
 [tasks.test]
-depends = ["build:cli"]
+depends = ["verify:packages", "build:cli"]
 run = [
   "bin/raven verify",
   "python tests/build_paths.py",
@@ -107,3 +107,13 @@ run = [
 description = "Build the IR worker .raven/raven-ir when ir/ changed (content fingerprint)"
 depends = ["build:cli"]
 run = "bin/raven ir build-worker"
+
+[tasks."verify:packages"]
+run = '''
+set -eu
+deps=.agents/skills/odin-package-design/scripts/deps.py
+python "$deps" ir/kernel --forbid cli --forbid quint-odin
+python "$deps" ir --attribute raven_checked --attribute raven_wrap --require ir/kernel
+python "$deps" replay --require counter --require quint-odin --forbid cli
+python "$deps" quint-odin --forbid ir --forbid cli
+'''

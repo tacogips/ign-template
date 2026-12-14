@@ -8,3 +8,8 @@ trace under tests when it becomes a regression test.
 
 Use the homebrew-release skill for Odin CLI archives, GitHub Releases for
 Homebrew, tap formula updates and installation checks.
+
+For Odin package boundaries and dependency checks, use the
+[odin-package-design skill](.agents/skills/odin-package-design/SKILL.md).
+Run `mise run verify:packages` after changing imports. Update its checks
+when replacing the sample packages with your own.
