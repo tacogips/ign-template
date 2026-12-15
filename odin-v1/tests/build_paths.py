@@ -11,6 +11,10 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "cli"))
 from build_paths import checkout_dir, prepare
 
+scripts = Path(__file__).resolve().parents[1] / "scripts"
+sys.path.insert(0, str(scripts))
+from odin_paths import build_dir
+
 
 class BuildPaths(unittest.TestCase):
     def setUp(self):
@@ -22,6 +26,40 @@ class BuildPaths(unittest.TestCase):
         self.project.mkdir(parents=True)
         self.local = self.project / ".raven"
         self.target = checkout_dir(self.project, self.root)
+
+    def test_odin_output_and_scratch(self):
+        import runpy
+        import subprocess
+
+        other = self.project.parents[1] / "two" / "same"
+        other.mkdir(parents=True)
+        alias = other.parent / "alias"
+        alias.symlink_to(self.project)
+        digest = hashlib.sha256(os.fsencode(self.project)).hexdigest()[:12]
+        expected = self.root / f"same-{digest}"
+        wrapper = scripts / "odin-build.py"
+        seen = []
+
+        def compile_package(command, *, env):
+            work = Path(env["TMPDIR"])
+            self.assertTrue(work.is_dir())
+            self.assertEqual(work.parent, expected)
+            self.assertEqual(work, Path(env["TMP"]))
+            self.assertEqual(work, Path(env["TEMP"]))
+            self.assertIn(f"-out:{expected / 'same-test'}", command)
+            seen.append(work)
+            return subprocess.CompletedProcess(command, 23)
+
+        with patch.dict(os.environ, ODIN_BUILD_ROOT=str(self.root)):
+            self.assertEqual(build_dir(alias), expected)
+            self.assertNotEqual(build_dir(other), expected)
+            main = runpy.run_path(str(wrapper))["main"]
+            with patch.object(sys, "argv", [str(wrapper), "test", str(alias)]), \
+                    patch.object(subprocess, "run", compile_package):
+                self.assertEqual(main(), 23)
+                self.assertEqual(main(), 23)
+        self.assertNotEqual(*seen)
+        self.assertFalse(any(expected.iterdir()))
 
     def test_checkout_identity(self):
         other = self.project.parents[1] / "two" / "same"

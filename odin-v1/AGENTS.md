@@ -17,7 +17,7 @@ when replacing the sample packages with your own.
 ## Temporary files
 
 Resolve `root=$(python3 -B scripts/odin_paths.py)` before changing HOME.
-This creates `$ODIN_BUILD_ROOT/<checkout>-<hash>/tmp`, where ODIN_BUILD_ROOT
+This creates `$ODIN_BUILD_ROOT/<checkout>-<hash>`, where ODIN_BUILD_ROOT
 defaults to `$HOME/.builds/odin`. The hash is the first 12 hexadecimal digits
 of SHA-256 of the canonical absolute checkout path. Never hardcode a checkout
 name in the build root. For isolated runs use `mktemp -d "$root/run.XXXXXXXX"`.

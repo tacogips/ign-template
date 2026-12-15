@@ -35,8 +35,14 @@ still override their respective defaults.
 
 Use the `odin` mise task for standalone Odin packages. It sends executables,
 test binaries, and libraries to `~/.builds/odin/<package>-<path-hash>/`. The hash
-comes from the absolute package path so separate checkouts and same-named
-packages get separate directories. Set `ODIN_BUILD_ROOT` to use another root.
+uses the first 12 hexadecimal digits of SHA-256 of the resolved absolute
+package path. Separate checkouts and same-named packages get separate
+directories. Set `ODIN_BUILD_ROOT` to use another root.
+
+Each invocation creates a private `run-*` directory directly under that
+hashed directory for `TMPDIR`, `TMP` and `TEMP`. It is removed when the
+command returns, including on compiler failure. To locate the checkout's
+hashed directory before changing HOME, run `python3 -B scripts/odin_paths.py`.
 
 ```text
 mise run odin build replay
