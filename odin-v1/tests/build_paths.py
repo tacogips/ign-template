@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "cli"))
-from build_paths import checkout_dir, configured_dir, prepare
+from build_paths import active_home, checkout_dir, configured_dir, prepare
 
 scripts = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(scripts))
@@ -26,6 +26,26 @@ class BuildPaths(unittest.TestCase):
         self.project.mkdir(parents=True)
         self.local = self.project / ".raven"
         self.target = checkout_dir(self.project, self.root)
+
+    def test_active_home_is_read_only_and_tracks_actual_storage(self):
+        with patch.dict(os.environ, RAVEN_BUILD_ROOT=str(self.root)):
+            self.assertEqual(active_home(self.project), self.target)
+            self.assertFalse(self.local.exists())
+            self.assertFalse(self.target.exists())
+            self.local.mkdir()
+            self.assertEqual(active_home(self.project), self.local)
+            self.assertNotEqual(active_home(self.project), configured_dir(self.project))
+            self.local.rmdir()
+            self.root.mkdir()
+            self.local.symlink_to(os.path.relpath(self.root, self.project))
+            self.assertEqual(active_home(self.project), self.root)
+            self.root.rmdir()
+            with self.assertRaises(FileNotFoundError):
+                active_home(self.project)
+            self.local.unlink()
+            self.local.write_text("not a directory")
+            with self.assertRaises(ValueError):
+                active_home(self.project)
 
     def test_odin_output_and_scratch(self):
         import runpy
