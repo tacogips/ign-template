@@ -121,6 +121,7 @@ depends = ["builds:prepare"]
 run = '''
 set -eu
 deps=.agents/skills/odin-package-design/scripts/deps.py
+python -B .agents/skills/odin-package-design/scripts/darwin_imports.py .
 python "$deps" ir/kernel --forbid cli --forbid quint-odin
 python "$deps" ir --attribute raven_checked --attribute raven_wrap --require ir/kernel
 python "$deps" replay --require counter --require quint-odin --forbid cli
