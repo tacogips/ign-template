@@ -40,3 +40,5 @@
 /.mise/
 mise.local.toml
 /bin
+
+/ODIN-HANDOFF-*.md
