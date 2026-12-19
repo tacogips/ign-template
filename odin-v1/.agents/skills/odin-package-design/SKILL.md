@@ -61,6 +61,12 @@ hidden directories. Use the compiler closure check below for indirect imports.
    mise exec -- python .agents/skills/odin-package-design/scripts/deps.py counter
    ```
 
+   On first use the helper prepares an absent Raven home automatically. If
+   preparation publishes the Raven link but fails on a dangling `_apalache-out`,
+   it exits immediately; retry separately to reuse the published home. Follow
+   the pre-HOME preparation sequence in AGENTS.md for isolated runs. Run
+   `mise run verify:packages` to check the full package graph.
+
    Replace `counter` with the actual entry directory. Reproduce local
    collection flags with `--collection name=path` for each collection.
    Pass each project-defined compiler attribute as `--attribute NAME`.

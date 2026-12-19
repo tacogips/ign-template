@@ -1,8 +1,10 @@
 """Check the Odin compiler's local source closure for one entry package."""
 import argparse
 import json
+import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 
 
@@ -37,8 +39,32 @@ def main():
     if any(not name.isidentifier() for name in args.attribute):
         parser.error("expected an attribute name")
     attributes = ["-custom-attribute:" + ",".join(args.attribute)] if args.attribute else []
-    work = root / ".raven"
-    work.mkdir(exist_ok=True)
+    active = root / ".raven"
+    resolver = root / "cli/build_paths.py"
+    if resolver.is_file():
+        command = [sys.executable, "-B", str(resolver), "--project", str(root)]
+        result = subprocess.run([*command, "--print-home"], stdout=subprocess.PIPE)
+        if result.returncode:
+            return result.returncode
+        work = Path(os.fsdecode(result.stdout.removesuffix(b"\n")))
+        if not work.is_absolute():
+            print("Raven home is not absolute", file=sys.stderr)
+            return 1
+        try:
+            active.lstat()
+        except FileNotFoundError:
+            result = subprocess.run(command)
+            if result.returncode:
+                return result.returncode
+        try:
+            if not active.is_dir() or active.resolve(strict=True) != work.resolve(strict=True):
+                raise ValueError("active Raven home does not match resolved home")
+        except (OSError, ValueError) as error:
+            print(f"Invalid Raven home: {error}", file=sys.stderr)
+            return 1
+    else:
+        work = active
+        work.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=work, prefix="deps.") as tmp:
         report = Path(tmp) / "files.json"
         status = subprocess.run([
