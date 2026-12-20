@@ -49,10 +49,23 @@ For a vendored checkout, run
 `python -B vendor/raven/cli/build_paths.py --project .` before writing
 any verification artifacts.
 
-Existing directories and custom links are preserved during normal builds.
-Stop verification jobs before using `mise run builds:migrate` to move
-existing local output. Migration refuses to combine two nonempty output
-trees. The Lean-specific `RAVEN_LEAN_OUT` and `RAVEN_LEAN_OLEAN` settings
+With an explicit build directory, a local output directory or a mismatched
+link stops preparation before any verification command writes to it. Use
+`raven home` and `raven builds path` to inspect the active and configured
+directories. When no build policy is set, existing usable checkouts keep
+their active location. Stop writers before `mise run builds:migrate`.
+Migration refuses to merge existing output trees.
+
+For disposable test binaries use `raven builds run -- PROGRAM [ARG...]`.
+The child writes to `RAVEN_RUN_DIR`. Success removes that private directory.
+Failures keep it for inspection. Set `RAVEN_KEEP_TEST_SCRATCH=1` to retain a
+successful run. A successful `raven quint test` reclaims its verified traces
+unless `RAVEN_QUINT_KEEP_ALL=1` is set. To check the same traces twice,
+append `--after-replay PROGRAM [ARG...]` to the test command. The program
+receives `RAVEN_TRACE_DIR` and must succeed before cleanup. See `raven skill`
+for more examples.
+
+The Lean-specific `RAVEN_LEAN_OUT` and `RAVEN_LEAN_OLEAN` settings
 still override their respective defaults.
 
 ## Odin build output
