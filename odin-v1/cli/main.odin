@@ -71,12 +71,7 @@ cmd_verify :: proc() -> int {
 	if code := cmd_quint({"check"}); code != 0 {
 		return code
 	}
-	if code := build_paths("prepare"); code != 0 {return code}
-	endpoint, ok := checker_endpoint()
-	if !ok {
-		return fail(EXIT_FAILURE, "cannot allocate a local Quint verification endpoint")
-	}
-	if code := cmd_quint({"verify", "specs/counter.qnt", "--backend", "tlc", "--invariant", "safe", "--server-endpoint", endpoint}); code != 0 {
+	if code := cmd_quint({"verify", "specs/counter.qnt", "--backend", "tlc", "--invariant", "safe"}); code != 0 {
 		return code
 	}
 	if code := cmd_quint({"test"}); code != 0 {
@@ -234,7 +229,8 @@ prepare_managed_directory :: proc(dir: string) -> (string, int) {
 			if !os.is_directory(resolved) {
 				slots := []string{".raven", "_apalache-out"}
 				for slot in slots {
-					if resolved == join_path(root, slot) {return dir, build_paths("prepare")}
+					slot_path := join_path(root, slot)
+					if resolved == slot_path || (case_insensitive && strings.to_lower(resolved) == strings.to_lower(slot_path)) {return dir, build_paths("prepare")}
 				}
 				return dir, fail(EXIT_FAILURE, "cannot create %s", dir)
 			}
@@ -255,10 +251,16 @@ prepare_managed_directory :: proc(dir: string) -> (string, int) {
 				compare_full := strings.to_lower(full) if case_insensitive else full
 				compare_slot := strings.to_lower(slot_lexical) if case_insensitive else slot_lexical
 				if compare_full == compare_slot || strings.has_prefix(compare_full, fmt.tprintf("%s/", compare_slot)) {
-					return full, build_paths("prepare")
+					code := build_paths("prepare")
+					if code != 0 {return full, code}
+					if dangling_link {return dir, fail(EXIT_FAILURE, "cannot create %s", dir)}
+					return full, 0
 				}
 				if slot_path, slot_err := os.get_absolute_path(slot, context.allocator); slot_err == nil && (full == slot_path || (slot_path == "/" && strings.has_prefix(full, "/")) || strings.has_prefix(full, fmt.tprintf("%s/", slot_path))) {
-					return full, build_paths("prepare")
+					code := build_paths("prepare")
+					if code != 0 {return full, code}
+					if dangling_link {return dir, fail(EXIT_FAILURE, "cannot create %s", dir)}
+					return full, 0
 				}
 			}
 			if dangling_link {return dir, fail(EXIT_FAILURE, "cannot create %s", dir)}

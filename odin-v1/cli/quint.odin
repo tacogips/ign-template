@@ -12,6 +12,8 @@ raven-quint test [spec [invariant [traces [steps [seed]]]]] [--after-replay PROG
 raven-quint replay TRACE...
 raven-quint shrink TRACE NEW_FILE [--runner BIN]
 raven-quint verify SPEC [quint verify options]
+  Verification prepares build output links and rejects conflicting slots.
+  No arguments, help, --help, and --version do not prepare output.
 raven-quint codegen MANIFEST...        generate typed Odin decoders from the typechecked Quint IR
 raven-quint check-codegen MANIFEST...  fail if generated files are stale or edited
 RAVEN_RUNNER=<package dir> selects the replay runner package (default: replay)
@@ -80,6 +82,46 @@ build_and_consume :: proc(pkg, bin: string, args: []string, shrinking: bool) -> 
 	return run(argv[:])
 }
 
+quint_verify_args :: proc(args: []string, allocate: proc() -> (string, bool)) -> (result: [dynamic]string, ok: bool) {
+	separator := len(args)
+	passthrough := false
+	for arg, i in args {
+		if arg == "--" {
+			separator = i
+			break
+		}
+		if arg == "--server-endpoint" || arg == "--serverEndpoint" ||
+		   strings.has_prefix(arg, "--server-endpoint=") || strings.has_prefix(arg, "--serverEndpoint=") ||
+		   arg == "--help" || arg == "--version" {
+			passthrough = true
+		}
+		value := ""
+		has_value := false
+		if strings.has_prefix(arg, "--backend=") {
+			value = arg[len("--backend="):]
+			has_value = true
+		} else if arg == "--backend" && i+1 < len(args) && args[i+1] != "--" {
+			value = args[i+1]
+			has_value = true
+		}
+		if has_value && value != "tlc" && value != "apalache" {
+			passthrough = true
+		}
+	}
+	if separator == 0 || (separator == 1 && args[0] == "help") {
+		passthrough = true
+	}
+	append(&result, "quint", "verify")
+	append(&result, ..args[:separator])
+	if !passthrough {
+		endpoint, allocated := allocate()
+		if !allocated {return result, false}
+		append(&result, "--server-endpoint", endpoint)
+	}
+	append(&result, ..args[separator:])
+	return result, true
+}
+
 cmd_quint :: proc(args: []string) -> int {
 	cmd := args[0] if len(args) > 0 else "help"
 	rest := args[1:] if len(args) > 0 else args
@@ -109,9 +151,14 @@ cmd_quint :: proc(args: []string) -> int {
 	case "check":
 		return run({"quint", "typecheck", spec})
 	case "verify":
-		argv := make([dynamic]string)
-		append(&argv, "quint", "verify")
-		append(&argv, ..rest)
+		info := len(rest) == 0 || (len(rest) == 1 && (rest[0] == "help" || rest[0] == "--help" || rest[0] == "--version"))
+		if !info {
+			if code := build_paths("prepare"); code != 0 {return code}
+		}
+		argv, ok := quint_verify_args(rest, checker_endpoint)
+		if !ok {
+			return fail(EXIT_FAILURE, "cannot allocate a local Quint verification endpoint")
+		}
 		return run(argv[:])
 	case "codegen", "check-codegen":
 		if len(rest) == 0 {
@@ -189,7 +236,11 @@ cmd_quint :: proc(args: []string) -> int {
 	if !mkdir_p(".raven") {
 		return fail(EXIT_FAILURE, "cannot create .raven")
 	}
-	dir, dir_err := os.make_directory_temp(".raven", "traces.", context.allocator)
+	parent := ".raven"
+	if cmd == "simulate" && os.get_env_alloc("RAVEN_QUINT_KEEP_ALL", context.allocator) != "1" {
+		if managed := managed_run_root(); managed != "" {parent = managed}
+	}
+	dir, dir_err := os.make_directory_temp(parent, "traces.", context.allocator)
 	if dir_err != nil {
 		return fail(EXIT_FAILURE, "cannot create a trace directory under .raven: %v", dir_err)
 	}
@@ -206,7 +257,9 @@ cmd_quint :: proc(args: []string) -> int {
 		}
 	}
 
-	fmt.printfln("ITF directory %s (seed %s)", dir, seed)
+	display_dir := dir
+	if parent != ".raven" {display_dir = join_path(join_path(".raven", basename(parent)), basename(dir))}
+	fmt.printfln("ITF directory %s (seed %s)", display_dir, seed)
 	code := run(
 		{
 			"quint",
