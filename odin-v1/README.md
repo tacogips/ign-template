@@ -39,15 +39,16 @@ name and path hash automatically. Custom leaf patterns must include
 takes precedence. Run `raven home` at the checkout root for the active output
 directory. It follows the existing `.raven` link or uses the existing local
 directory. Before setup it reports the configured destination without writing.
-A dangling link or file fails the lookup. In scripts that change HOME, capture
-the result first with `output=$(raven home)`.
+A dangling link or file fails the lookup. Before changing HOME, follow the guarded preparation sequence in
+[AGENTS.md](AGENTS.md#temporary-files).
 Use `raven builds path` to inspect the configured migration destination,
 `raven builds prepare` to create links and `raven builds migrate` to move
 existing outputs while idle. The native CLI embeds the same setup script
 used by mise and invokes it with isolated Python 3.11+ on first use.
-For a vendored checkout, run
-`python -B vendor/raven/cli/build_paths.py --project .` before writing
-any verification artifacts.
+For a vendored checkout, apply the guarded sequence in AGENTS.md before
+writing verification artifacts, substituting `vendor/raven/cli/build_paths.py`
+for `cli/build_paths.py` in every resolver command. Check both the configured
+destination and active link before and after preparation; stop on any mismatch.
 
 With an explicit build directory, a local output directory or a mismatched
 link stops preparation before any verification command writes to it. Use

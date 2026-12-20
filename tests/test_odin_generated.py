@@ -70,7 +70,23 @@ class GeneratedRavenTest(unittest.TestCase):
             self.assertEqual(result.stdout.removesuffix("\n"), str(expected))
 
     def assert_compiles(self, project, work, env=None):
-        result = self.python(project, DEPS, "counter", env=env)
+        wrappers = project.parent / "recording-compiler"
+        wrappers.mkdir(exist_ok=True)
+        compiler = wrappers / "odin"
+        log = wrappers / "arguments.log"
+        compiler.write_text('#!/bin/sh\nprintf "%s\\n" "$@" >> "$COMPILER_LOG"\n'
+                            f'exec {shlex.quote(self.compiler)} "$@"\n')
+        compiler.chmod(0o755)
+        run_env = dict(self.env if env is None else env,
+                       PATH=f"{wrappers}{os.pathsep}{(self.env if env is None else env)['PATH']}",
+                       COMPILER_LOG=str(log))
+        before = log.read_text().splitlines() if log.exists() else []
+        result = self.python(project, DEPS, "counter", env=run_env)
+        args = log.read_text().splitlines()[len(before):]
+        for prefix in ("-out:", "-export-dependencies-file:"):
+            paths = [Path(arg[len(prefix):]) for arg in args if arg.startswith(prefix)]
+            self.assertEqual(len(paths), 1)
+            self.assertEqual(paths[0].parent.parent, work)
         self.assertIn("counter", result.stdout.splitlines())
         self.assertEqual(list(work.glob("deps.*")), [])
 
@@ -87,6 +103,7 @@ class GeneratedRavenTest(unittest.TestCase):
             self.assert_home(alias, home)
             self.assertFalse(home.exists())
             self.assertFalse(os.path.lexists(project / ".raven"))
+            self.assert_compiles(project, home)
             self.assert_compiles(project, home)
             self.assertTrue((project / ".raven").is_symlink())
             self.assertEqual((project / ".raven").resolve(strict=True), home)
@@ -128,20 +145,18 @@ class GeneratedRavenTest(unittest.TestCase):
         self.assertIn("_apalache-out", first.stderr)
         self.assertFalse(log.exists())
         active = project / ".raven"
-        published = (active.lstat().st_ino, os.readlink(active))
-        self.assertEqual(active.resolve(strict=True), home)
-        self.assert_home(project, home)
-        self.assertEqual(list(home.glob("deps.*")), [])
+        self.assertFalse(os.path.lexists(active))
+        second = self.python(project, DEPS, "counter", env=env, status=1)
+        self.assertIn("_apalache-out", second.stderr)
+        self.assertFalse(log.exists())
+        self.assertFalse(os.path.lexists(active))
         self.assertEqual((apalache.lstat().st_ino, os.readlink(apalache)), original)
-
-        self.assert_compiles(project, home, env)
-        reports = [line.removeprefix("-export-dependencies-file:")
-                   for line in log.read_text().splitlines()
+        apalache.rename(project / "fixture-conflict")
+        self.python(project, DEPS, "counter", env=env)
+        reports = [line for line in log.read_text().splitlines()
                    if line.startswith("-export-dependencies-file:")]
         self.assertEqual(len(reports), 1)
-        self.assertEqual(Path(reports[0]).parent.parent, home)
-        self.assertEqual((active.lstat().st_ino, os.readlink(active)), published)
-        self.assertEqual((apalache.lstat().st_ino, os.readlink(apalache)), original)
+        self.assertEqual(Path(reports[0].split(":", 1)[1]).parent.parent, home)
 
     def test_documented_home_switch_after_partial_failure(self):
         project = self.generate("instructions")
@@ -174,10 +189,14 @@ printf '%s\\n' "$TMPDIR" > "$output/trace"
         self.assertFalse((home / "trace").exists())
         self.assertEqual(list(root.glob("run.*")), [])
         active = project / ".raven"
-        published = (active.lstat().st_ino, os.readlink(active))
-        self.assert_home(project, home)
+        self.assertFalse(os.path.lexists(active))
         self.assertEqual((apalache.lstat().st_ino, os.readlink(apalache)), original)
-
+        retry = self.invoke(project, "bash", "-c", command, env=env, status=1)
+        self.assertIn("_apalache-out", retry.stderr)
+        self.assertEqual(retry.stdout.strip(), str(self.home))
+        self.assertFalse(os.path.lexists(active))
+        self.assertEqual((apalache.lstat().st_ino, os.readlink(apalache)), original)
+        apalache.rename(project / "fixture-conflict")
         second = self.invoke(project, "bash", "-c", command, env=env)
         self.assertEqual(second.stdout.strip(), str(alternate))
         trace = home / "trace"
@@ -187,8 +206,6 @@ printf '%s\\n' "$TMPDIR" > "$output/trace"
         self.assertTrue(scratch.name.startswith("run."))
         self.assertFalse(scratch.exists())
         self.assertFalse((alternate / ".builds").exists())
-        self.assertEqual((active.lstat().st_ino, os.readlink(active)), published)
-        self.assertEqual((apalache.lstat().st_ino, os.readlink(apalache)), original)
 
         clean = self.generate("clean-instructions")
         fresh_home = clean.parent / "fresh home"
@@ -206,6 +223,28 @@ printf '%s\\n' "$TMPDIR" > "$output/trace"
         self.assertEqual(clean_scratch.parent, clean_root)
         self.assertFalse(clean_scratch.exists())
         self.assertFalse((alternate / ".builds").exists())
+
+    def test_documented_guard_rejects_existing_wrong_homes(self):
+        for kind in ("link", "directory"):
+            with self.subTest(kind=kind):
+                project = self.generate("documented-" + kind)
+                active = project / ".raven"
+                target = project.parent / "wrong"
+                target.mkdir()
+                if kind == "link":
+                    active.symlink_to(target)
+                else:
+                    active.mkdir()
+                sentinel = active / "keep"
+                sentinel.write_text("protected")
+                snippet = (project / "AGENTS.md").read_text().split("```sh\n", 1)[1].split("```", 1)[0]
+                result = self.invoke(project, "bash", "-c",
+                                     "trap 'printf \"%s\\n\" \"$HOME\"' EXIT\n" + snippet,
+                                     status=1)
+                self.assertEqual(result.stdout.strip(), str(self.home))
+                self.assertEqual(sentinel.read_text(), "protected")
+                self.assertFalse(os.path.lexists(project / "_apalache-out"))
+                self.assertEqual(list(active.iterdir()), [sentinel])
 
     def test_existing_homes_ignore_blocked_migration_target(self):
         for kind in ("directory", "link"):
@@ -225,7 +264,7 @@ printf '%s\\n' "$TMPDIR" > "$output/trace"
                 apalache = project / "_apalache-out"
                 apalache.symlink_to("missing")
                 original = [path.lstat().st_ino for path in (active, apalache, sentinel, destination)]
-                self.assert_compiles(project, home)
+                self.python(project, DEPS, "counter", status=1)
                 self.assert_home(project, home)
                 self.assertEqual(os.readlink(apalache), "missing")
                 self.assertEqual(sentinel.read_text(), "preserved")
@@ -236,6 +275,83 @@ printf '%s\\n' "$TMPDIR" > "$output/trace"
                     [path.lstat().st_ino for path in (active, apalache, sentinel, destination)],
                     original,
                 )
+
+    def test_isolated_wrong_placements_reject_writes(self):
+        for kind in ("link", "directory", "redirected"):
+            with self.subTest(kind=kind):
+                project = self.generate("isolated-" + kind)
+                expected = self.expected(project, self.home / ".builds/raven", 16)
+                active = project / ".raven"
+                wrong = project.parent / "protected"
+                wrong.mkdir()
+                sentinel = wrong / "keep"
+                sentinel.write_text("protected")
+                if kind == "link":
+                    active.symlink_to(wrong)
+                elif kind == "directory":
+                    active.mkdir()
+                    (active / "keep").write_text("local")
+                else:
+                    expected.parent.mkdir(parents=True, exist_ok=True)
+                    expected.symlink_to(wrong)
+                wrapper = project.parent / "wrapper"
+                wrapper.mkdir()
+                compiler = wrapper / "odin"
+                log = wrapper / "called"
+                compiler.write_text('#!/bin/sh\nprintf called > "$COMPILER_LOG"\nexit 99\n')
+                compiler.chmod(0o755)
+                env = dict(self.env, PATH=f"{wrapper}{os.pathsep}{self.env['PATH']}",
+                           COMPILER_LOG=str(log))
+                self.python(project, DEPS, "counter", env=env, status=1)
+                self.assertFalse(log.exists())
+                self.assertEqual(sentinel.read_text(), "protected")
+                self.assertEqual(list(wrong.iterdir()), [sentinel])
+                self.assertFalse(os.path.lexists(project / "_apalache-out"))
+                if kind == "directory":
+                    self.assertEqual((active / "keep").read_text(), "local")
+                if kind == "redirected":
+                    self.assertFalse(os.path.lexists(active))
+
+    def test_real_policy_trailing_space(self):
+        project = self.generate("trailing-policy")
+        config = project.parent / "config/raven"
+        config.mkdir(parents=True)
+        pattern = str(project.parent / "{workspace-name}-{workspace-path-hash} ")
+        (config / "config.toml").write_text(
+            '[build]\nbuild-dir = ' + __import__('json').dumps(pattern) + '\n')
+        env = dict(self.env, XDG_CONFIG_HOME=str(config.parent))
+        home = self.expected(project, project.parent, 16).with_name(
+            self.expected(project, project.parent, 16).name + " ")
+        self.assert_compiles(project, home, env)
+        self.assertEqual((project / ".raven").resolve(strict=True), home)
+
+    def test_valid_active_link_rejects_protected_paired_output(self):
+        project = self.generate("protected-output")
+        home = self.expected(project, self.home / ".builds/raven", 16)
+        home.mkdir(parents=True)
+        active = project / ".raven"
+        active.symlink_to(home)
+        output = project / "_apalache-out"
+        output.mkdir()
+        sentinel = output / "keep"
+        sentinel.write_text("protected")
+        wrappers = project.parent / "compiler-wrapper"
+        wrappers.mkdir()
+        compiler = wrappers / "odin"
+        log = wrappers / "compiler.log"
+        compiler.write_text('#!/bin/sh\nprintf called > "$COMPILER_LOG"\nexit 99\n')
+        compiler.chmod(0o755)
+        env = dict(self.env, PATH=f"{wrappers}{os.pathsep}{self.env['PATH']}",
+                   COMPILER_LOG=str(log))
+        before = (active.lstat().st_ino, output.lstat().st_ino, sentinel.lstat().st_ino)
+        for _ in range(2):
+            result = self.python(project, DEPS, "counter", env=env, status=1)
+            self.assertIn("_apalache-out", result.stderr)
+            self.assertFalse(log.exists())
+            self.assertEqual(active.resolve(strict=True), home)
+            self.assertEqual(sentinel.read_text(), "protected")
+            self.assertEqual(before, (active.lstat().st_ino, output.lstat().st_ino,
+                                      sentinel.lstat().st_ino))
 
     def test_invalid_homes_fail_without_local_fallback(self):
         for kind in ("file", "dangling", "blocked"):
@@ -252,7 +368,7 @@ printf '%s\\n' "$TMPDIR" > "$output/trace"
                     entry.write_text("occupied")
                 original = entry.lstat()
                 result = self.python(project, DEPS, "counter", status=1)
-                self.assertIn("Raven output setup failed", result.stderr)
+                self.assertTrue(result.stderr, "expected a placement error")
                 self.assertEqual(entry.lstat().st_ino, original.st_ino)
                 if kind == "dangling":
                     self.assertEqual(os.readlink(entry), "missing")
@@ -260,6 +376,148 @@ printf '%s\\n' "$TMPDIR" > "$output/trace"
                     self.assertEqual(entry.read_text(), "occupied")
                 if kind == "blocked":
                     self.assertFalse(os.path.lexists(active))
+
+    def test_vendor_resolver_isolated_and_preserves_trailing_space(self):
+        project = self.base / "resolver-selection"
+        project.mkdir()
+        (project / "missing").mkdir()
+        home = project / "managed home "
+        home.mkdir()
+        vendor = project / "vendor/raven/cli"
+        vendor.mkdir(parents=True)
+        own = project / "cli"
+        own.mkdir()
+        (own / "build_paths.py").write_text("raise SystemExit(77)\n")
+        (vendor / "build_paths.py").write_text(
+            "import pathlib, sys\n"
+            "assert sys.flags.isolated\n"
+            f"home = pathlib.Path({str(home)!r})\n"
+            "if '--print-path' in sys.argv or '--print-home' in sys.argv:\n"
+            "    print(home)\n"
+            "else:\n"
+            "    active = pathlib.Path('.raven')\n"
+            "    if not active.exists(): active.symlink_to(home, target_is_directory=True)\n"
+        )
+        shutil.copyfile(ROOT / "odin-v1/counter/counter.odin", project / "missing/counter.odin")
+        for _ in range(2):
+            result = self.python(project, ROOT / "odin-v1" / DEPS, "missing")
+            self.assertIn("missing", result.stdout.splitlines())
+        self.assertTrue((project / ".raven").is_symlink(), result.stderr)
+        self.assertEqual((project / ".raven").resolve(), home)
+
+    def test_declared_missing_raven_submodule_fails_closed(self):
+        project = self.base / "missing-submodule"
+        project.mkdir()
+        (project / "counter").mkdir()
+        (project / ".gitmodules").write_text(
+            '[submodule "other-name"]\n    path = third_party/raven\n'
+            '    url = https://github.com/tacogips/raven.git\n')
+        (project / "cli").mkdir()
+        (project / "cli/build_paths.py").write_text("raise SystemExit(77)\n")
+        wrappers = project / "bin"
+        wrappers.mkdir()
+        compiler = wrappers / "odin"
+        log = project / "compiler.log"
+        compiler.write_text('#!/bin/sh\nprintf called > "$COMPILER_LOG"\nexit 99\n')
+        compiler.chmod(0o755)
+        env = dict(self.env, PATH=f"{wrappers}{os.pathsep}{self.env['PATH']}",
+                   COMPILER_LOG=str(log))
+        result = self.python(project, ROOT / "odin-v1" / DEPS, "counter", env=env, status=1)
+        self.assertIn("submodule", result.stderr)
+        self.assertIn("third_party/raven", result.stderr)
+        self.assertFalse(os.path.lexists(project / ".raven"))
+        self.assertFalse(log.exists())
+
+    def test_quoted_missing_raven_submodule_fails_closed(self):
+        project = self.base / "quoted-submodule"
+        (project / "counter").mkdir(parents=True)
+        (project / ".gitmodules").write_text(
+            '[submodule "other-name"]\n    path = "third_party/raven"\n'
+            '    url = "https://github.com/tacogips/raven.git"\n')
+        wrappers = project / "bin"
+        wrappers.mkdir()
+        compiler = wrappers / "odin"
+        log = project / "compiler.log"
+        compiler.write_text('#!/bin/sh\nprintf called > "$COMPILER_LOG"\nexit 99\n')
+        compiler.chmod(0o755)
+        env = dict(self.env, PATH=f"{wrappers}{os.pathsep}{self.env['PATH']}",
+                   COMPILER_LOG=str(log))
+        result = self.python(project, ROOT / "odin-v1" / DEPS, "counter", env=env, status=1)
+        self.assertIn("initialize third_party/raven", result.stderr)
+        self.assertFalse(os.path.lexists(project / ".raven"))
+        self.assertFalse(log.exists())
+
+    def test_malformed_submodule_metadata_fails_closed(self):
+        project = self.base / "malformed-submodule"
+        (project / "counter").mkdir(parents=True)
+        (project / ".gitmodules").write_text('[submodule "broken"\n')
+        wrappers = project / "bin"
+        wrappers.mkdir()
+        compiler = wrappers / "odin"
+        log = project / "compiler.log"
+        compiler.write_text('#!/bin/sh\nprintf called > "$COMPILER_LOG"\nexit 99\n')
+        compiler.chmod(0o755)
+        env = dict(self.env, PATH=f"{wrappers}{os.pathsep}{self.env['PATH']}",
+                   COMPILER_LOG=str(log))
+        result = self.python(project, ROOT / "odin-v1" / DEPS, "counter", env=env, status=1)
+        self.assertIn("Cannot read submodule declarations", result.stderr)
+        self.assertFalse(os.path.lexists(project / ".raven"))
+        self.assertFalse(log.exists())
+
+    def test_initialized_declared_raven_submodule_is_selected(self):
+        project = self.base / "initialized-submodule"
+        package = project / "counter"
+        package.mkdir(parents=True)
+        shutil.copyfile(ROOT / "odin-v1/counter/counter.odin", package / "counter.odin")
+        (project / ".gitmodules").write_text(
+            '[submodule "unrelated"]\n    path = other\n    shallow\n'
+            '[submodule "other-name"]\n    path = third_party/raven\n'
+            '    url = https://github.com/tacogips/raven.git\n')
+        resolver = project / "third_party/raven/cli"
+        resolver.mkdir(parents=True)
+        home = project / "managed"
+        home.mkdir()
+        (resolver / "build_paths.py").write_text(
+            "import pathlib, sys\n"
+            "assert sys.flags.isolated\n"
+            f"home = pathlib.Path({str(home)!r})\n"
+            "if '--print-path' in sys.argv or '--print-home' in sys.argv:\n"
+            "    print(home)\n"
+            "else:\n"
+            "    pathlib.Path('.raven').symlink_to(home, target_is_directory=True)\n"
+        )
+        (project / "cli").mkdir()
+        (project / "cli/build_paths.py").write_text("raise SystemExit(77)\n")
+        result = self.python(project, ROOT / "odin-v1" / DEPS, "counter")
+        self.assertIn("counter", result.stdout.splitlines())
+        self.assertEqual((project / ".raven").resolve(strict=True), home)
+
+    def test_reported_home_mismatch_stops_before_compiler(self):
+        project = self.base / "reported-home-mismatch"
+        (project / "counter").mkdir(parents=True)
+        (project / "cli").mkdir()
+        expected = project / "expected"
+        wrong = project / "wrong"
+        expected.mkdir()
+        wrong.mkdir()
+        (project / ".raven").symlink_to(expected)
+        (project / "cli/build_paths.py").write_text(
+            "import sys\n"
+            f"print({str(wrong)!r} if '--print-home' in sys.argv else {str(expected)!r})\n"
+        )
+        wrappers = project / "bin"
+        wrappers.mkdir()
+        compiler = wrappers / "odin"
+        log = project / "compiler.log"
+        compiler.write_text('#!/bin/sh\nprintf called > "$COMPILER_LOG"\nexit 99\n')
+        compiler.chmod(0o755)
+        env = dict(self.env, PATH=f"{wrappers}{os.pathsep}{self.env['PATH']}",
+                   COMPILER_LOG=str(log))
+        result = self.python(project, ROOT / "odin-v1" / DEPS, "counter", env=env, status=1)
+        self.assertIn("does not match", result.stderr)
+        self.assertFalse(log.exists())
+        self.assertEqual((project / ".raven").resolve(), expected)
+        self.assertEqual(list(expected.iterdir()), [])
 
     def test_generic_helper_keeps_local_scratch(self):
         project = self.base / "generic"

@@ -16,26 +16,28 @@ when replacing the sample packages with your own.
 
 ## Temporary files
 
-Resolve `root=$(python3 -B scripts/odin_paths.py)` before changing HOME.
-This creates `$ODIN_BUILD_ROOT/<checkout>-<hash>`, where ODIN_BUILD_ROOT
-defaults to `$HOME/.builds/odin`. The hash is the first 12 hexadecimal digits
-of SHA-256 of the canonical absolute checkout path. Never hardcode a checkout
-name in the build root. For isolated runs use `mktemp -d "$root/run.XXXXXXXX"`.
-Point TMPDIR, TMP and TEMP at that private run directory and clean up only
-that run on exit. Keep Raven traces and verification binaries under `.raven`.
-
-Use the raven-builds skill for Raven outputs and isolated runs.
-Prepare the checkout before changing HOME, including when links exist.
+Run this sequence before changing HOME or writing output:
 
 ```sh
-root=$(python3 -B scripts/odin_paths.py) || exit $?
+expected=$(python -IB cli/build_paths.py --project . --print-path) || exit $?
+if [ -L "$expected" ]; then echo "Invalid configured Raven destination" >&2; exit 1; fi
+if [ -e .raven ] || [ -L .raven ]; then
+  active=$(python -IB cli/build_paths.py --project . --print-home) || exit $?
+  if [ ! -L .raven ] || [ ! -d .raven ] || [ "$active" != "$expected" ]; then
+    echo "Invalid Raven placement" >&2; exit 1
+  fi
+fi
 python -IB cli/build_paths.py --project . || exit $?
 output=$(python -IB cli/build_paths.py --project . --print-home) || exit $?
+if [ -L "$expected" ] || [ ! -L .raven ] || [ ! -d .raven ] || [ "$output" != "$expected" ]; then
+  echo "Invalid Raven placement" >&2; exit 1
+fi
+root=$(python3 -B scripts/odin_paths.py) || exit $?
 ```
 
 After bootstrap, use `raven builds prepare` and `raven home` from the
 checkout root. Check `raven builds path` for the configured destination.
-Stop on placement errors. Never replace an existing directory or link
+Apply the same checks before and after preparation with these commands. Stop on placement errors. Never replace an existing directory or link
 during normal setup. Use the captured paths after switching HOME.
 For disposable foreground test binaries use `raven builds run` and the
 child's `RAVEN_RUN_DIR`. Keep durable evidence outside that directory.
