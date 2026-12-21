@@ -531,6 +531,147 @@ printf '%s\\n' "$TMPDIR" > "$output/trace"
         self.assertFalse(active.is_symlink())
         self.assertEqual(list(active.iterdir()), [])
 
+    def logical_env(self, name, **extra):
+        home = self.base / f"{name} home"
+        home.mkdir()
+        env = dict(self.env, HOME=str(home), **extra)
+        if "ODIN_BUILD_ROOT" not in extra:
+            env.pop("ODIN_BUILD_ROOT", None)
+        return home, env
+
+    def assert_same_dir(self, first, second):
+        a, b = os.stat(first), os.stat(second)
+        self.assertTrue(os.path.samestat(a, b))
+        self.assertEqual((a.st_dev, a.st_ino), (b.st_dev, b.st_ino))
+
+    def test_logical_matches_default_in_ordinary_home(self):
+        project = self.generate("logical-plain")
+        home, env = self.logical_env("plain")
+        expected = self.expected(project, home / ".builds/odin", 12)
+        for override in (None, ""):
+            run_env = env if override is None else dict(env, ODIN_BUILD_ROOT=override)
+            for args in ((), ("--logical",)):
+                result = self.python(project, ODIN_PATHS, *args, env=run_env)
+                self.assertEqual(result.stdout, f"{expected}\n")
+        self.assertTrue(expected.is_dir())
+
+    def test_logical_keeps_symlinked_home_alias_with_spaces(self):
+        project = self.generate("logical-home")
+        home, env = self.logical_env("alias")
+        target = self.base / "physical target dir"
+        target.mkdir()
+        (home / ".builds").symlink_to(target)
+        alias = project.parent / "checkout alias"
+        alias.symlink_to(project)
+        logical = self.python(alias, ODIN_PATHS, "--logical", env=env).stdout
+        leaf = self.expected(project, Path("."), 12).name
+        self.assertEqual(logical, f"{home / '.builds/odin' / leaf}\n")
+        self.assertNotIn(str(target), logical)
+        default = self.python(project, ODIN_PATHS, env=env).stdout
+        self.assertEqual(default, f"{target / 'odin' / leaf}\n")
+        path = Path(logical.strip())
+        self.assertTrue(path.is_dir())
+        self.assert_same_dir(path, default.strip())
+        self.assertEqual(sorted(p.name for p in target.iterdir()), ["odin"])
+        self.assertEqual(sorted(p.name for p in (target / "odin").iterdir()), [leaf])
+
+    def test_logical_custom_root_and_relative_dotdot(self):
+        project = self.generate("logical-custom")
+        home, env = self.logical_env("custom")
+        target = self.base / "custom physical target"
+        target.mkdir()
+        link = self.base / "custom link"
+        link.symlink_to(target)
+        leaf = self.expected(project, Path("."), 12).name
+        root = link / "root with space"
+        run_env = dict(env, ODIN_BUILD_ROOT=str(root))
+        logical = self.python(project, ODIN_PATHS, "--logical", env=run_env).stdout
+        self.assertEqual(logical, f"{root / leaf}\n")
+        self.assertNotIn(str(target), logical)
+        default = self.python(project, ODIN_PATHS, env=run_env).stdout
+        self.assertEqual(default, f"{target / 'root with space' / leaf}\n")
+        self.assert_same_dir(logical.strip(), default.strip())
+        self.assertFalse((home / ".builds").exists())
+
+        # Relative root: "link/.." reaches the link target's parent, not the cwd.
+        cwd = self.base / "relative cwd"
+        cwd.mkdir()
+        deep = self.base / "deep parent" / "inner"
+        deep.mkdir(parents=True)
+        (cwd / "hop").symlink_to(deep)
+        relative = "hop/../out dir"
+        run_env = dict(env, ODIN_BUILD_ROOT=relative)
+        logical = self.python(cwd, project / ODIN_PATHS, "--logical", env=run_env).stdout
+        self.assertEqual(logical, f"{cwd}/{relative}/{leaf}\n")
+        physical = deep.parent / "out dir" / leaf
+        self.assert_same_dir(logical.strip(), physical)
+        self.assertEqual(self.python(cwd, project / ODIN_PATHS, env=run_env).stdout,
+                         f"{physical}\n")
+        self.assertFalse(os.path.lexists(cwd / "out dir"))
+
+    def test_build_dir_api_names_and_hashes(self):
+        project = self.generate("logical-api")
+        home, env = self.logical_env("api", ODIN_BUILD_ROOT=str(self.base / "api root" / "nested"))
+        code = (
+            "import sys; sys.path.insert(0, sys.argv[1]); from odin_paths import build_dir; "
+            "print(*(build_dir(p) for p in sys.argv[2:]), sep='\\n')"
+        )
+        package = project / "pkg"
+        package.mkdir()
+        single = project / "single.odin"
+        single.write_text("package single\n")
+        suffixed = project / "dir.odin"
+        suffixed.mkdir()
+        args = [package, single, suffixed]
+        command = [sys.executable, "-I", "-B", "-c", code, str(project / "scripts"),
+                   *map(str, args)]
+        outputs = []
+        for _ in range(2):
+            outputs.append(self.invoke(project, *command, env=env).stdout.splitlines())
+        self.assertEqual(outputs[0], outputs[1])
+        for path, stem, source in zip(outputs[0], ("pkg", "single", "dir.odin"), args):
+            digest = hashlib.sha256(os.fsencode(source.resolve())).hexdigest()[:12]
+            self.assertEqual(path, str(self.base / "api root" / "nested" / f"{stem}-{digest}"))
+            self.assertTrue(Path(path).is_dir())
+            self.assertEqual(os.stat(path).st_mode & 0o077, 0)
+
+    def test_logical_rejects_other_flags_without_creating_root(self):
+        project = self.generate("logical-flags")
+        home, env = self.logical_env("flags", ODIN_BUILD_ROOT=str(self.base / "fresh root"))
+        for flag in ("--unknown", "--log", "--logical=1", "-l"):
+            result = self.python(project, ODIN_PATHS, flag, env=env, status=2)
+            self.assertEqual(result.stdout, "")
+            self.assertFalse(os.path.lexists(self.base / "fresh root"))
+        self.python(project, ODIN_PATHS, "--logical", "--logical", env=env, status=2)
+        self.assertFalse(os.path.lexists(self.base / "fresh root"))
+
+    def test_logical_expands_tilde_root_through_home_alias(self):
+        project = self.generate("logical-tilde")
+        real = self.base / "tilde real home"
+        real.mkdir()
+        alias = self.base / "tilde home alias"
+        alias.symlink_to(real)
+        env = dict(self.env, HOME=str(alias), ODIN_BUILD_ROOT="~/tilde root")
+        leaf = self.expected(project, Path("."), 12).name
+        logical = self.python(project, ODIN_PATHS, "--logical", env=env).stdout
+        self.assertEqual(logical, f"{alias / 'tilde root' / leaf}\n")
+        self.assertNotIn(str(real), logical)
+        self.assertEqual(self.python(project, ODIN_PATHS, env=env).stdout,
+                         f"{real / 'tilde root' / leaf}\n")
+        self.assert_same_dir(logical.strip(), real / "tilde root" / leaf)
+
+    def test_unusable_root_fails_cleanly_in_both_modes(self):
+        project = self.generate("logical-blocked")
+        blocker = self.base / "blocker file"
+        blocker.write_text("not a directory\n")
+        home, env = self.logical_env("blocked", ODIN_BUILD_ROOT=str(blocker / "root"))
+        for args in ((), ("--logical",)):
+            result = self.python(project, ODIN_PATHS, *args, env=env, status=1)
+            self.assertEqual(result.stdout, "")
+            self.assertNotIn("Traceback", result.stderr)
+            self.assertTrue(result.stderr.startswith("odin_paths.py: "))
+        self.assertEqual(blocker.read_text(), "not a directory\n")
+
 
 if __name__ == "__main__":
     unittest.main()

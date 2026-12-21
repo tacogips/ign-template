@@ -82,6 +82,20 @@ hashed directory for `TMPDIR`, `TMP` and `TEMP`. It is removed when the
 command returns, including on compiler failure. To locate the checkout's
 hashed directory before changing HOME, run `python3 -B scripts/odin_paths.py`.
 
+`python3 -B scripts/odin_paths.py --logical` prints the same directory (same
+device and inode) spelled through the configured root, such as
+`ODIN_BUILD_ROOT` or `~/.builds/odin`, without resolving symlink aliases or
+collapsing `..`. A relative root is anchored at the current directory. Other
+flags are rejected, and the command fails if the spelling does not reach the
+directory. Capture it after the Raven preflight in AGENTS.md and before
+changing HOME, then pass it as one quoted argument to a foreground subprocess
+of the existing background runner. Keep the runner's cleanup rules:
+
+```sh
+logical=$(python3 -B scripts/odin_paths.py --logical) || exit $?
+HOME="$private_home" some-command "$logical" || exit $?
+```
+
 ```text
 mise run odin build replay
 mise run odin test path/to/package

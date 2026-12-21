@@ -35,6 +35,25 @@ fi
 root=$(python3 -B scripts/odin_paths.py) || exit $?
 ```
 
+To keep the configured spelling of the Odin output root (symlink aliases and
+spaces, never the physical target), capture it the same way, after the Raven
+checks and before changing HOME. `--logical` accepts no other flag and fails
+instead of printing a physical fallback:
+
+```sh
+logical=$(python3 -B scripts/odin_paths.py --logical) || exit $?
+```
+
+Hand it to the foreground subprocess started by the existing background runner
+as one quoted argument, and propagate its status:
+
+```sh
+HOME="$private_home" some-command "$logical" || exit $?
+```
+
+It names the same directory as the default output, so no separate output tree
+exists. Do not start extra runners, terminals or watchers for it.
+
 After bootstrap, use `raven builds prepare` and `raven home` from the
 checkout root. Check `raven builds path` for the configured destination.
 Apply the same checks before and after preparation with these commands. Stop on placement errors. Never replace an existing directory or link
