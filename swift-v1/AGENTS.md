@@ -12,6 +12,13 @@ This is `@ign-var:PROJECT_NAME={current_dir}@`, a Swift Package Manager project 
 
 Use `swift-coding-agent`. Respect SwiftPM target boundaries and split files before 1000 lines. After related edits, run SwiftLint when available and the narrowest relevant SwiftPM test or build. Broaden coverage for shared changes.
 
+## Development Signing
+
+For an added macOS or iOS app, read `verification/cli-signing.md` and run
+`python3 scripts/build-xcode.py --help`. Use installed profiles by default.
+Provisioning and device registration require separate, explicit options.
+SwiftPM CLI builds and tests need no Apple account.
+
 ## Release Workflows
 
 Use `.claude/skills/homebrew-release/SKILL.md` (Codex: `.codex/skills/homebrew-release/SKILL.md`) for Homebrew formula archives and tap formula rendering.

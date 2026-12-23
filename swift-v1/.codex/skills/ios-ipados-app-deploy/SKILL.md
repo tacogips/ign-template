@@ -69,18 +69,35 @@ old app identifier remains, excluding intentional historical notes.
 
 ## Signing Setup
 
-Use Xcode Settings > Accounts to confirm:
+Start with the CLI. Check the project or workspace, app scheme, platform,
+team, local Apple Development identity and matching profile. Local development
+builds use Apple Development. Distribution builds use the applicable distribution
+identity. Device installation requires a trusted, unlocked device.
 
-- The Apple ID is signed in.
-- The intended Apple Developer team is present and selectable.
-- The app target uses the intended team.
-- Automatic signing can create or refresh development provisioning.
+For a local iOS or macOS app, use `mise run build:xcode -- --help` or
+`python3 scripts/build-xcode.py --help` and read `verification/cli-signing.md`.
+The helper performs a build only. Use the following order.
 
-Required local signing state:
+1. Try the installed profiles first. Do not open account settings solely because
+   the app uses signing. Simulator or ordinary SwiftPM checks need no provisioning.
+2. If a profile needs updating and the owner has authorized changes, use
+   `--provision team-key` with an existing team API key that has provisioning
+   access. Use a dedicated Kinko profile or a protected key file outside Git.
+   No interactive Xcode sign-in is needed for this path. An individual API key
+   cannot use Apple's provisioning endpoints. Never relabel it, overwrite an
+   upload key, or print the environment to discover its type.
+3. For the account path use `--provision account`. If Xcode reports no account
+   and this path is needed, have the owner sign in privately under Apple Accounts.
+4. Add `--register-device` only for a specific device when registration is
+   required and authorized. This consumes a team device slot. Keep registration
+   off for generic archive, export and simulator destinations.
 
-- Apple Distribution certificate with private key in the login keychain.
-- App ID/provisioning profile for the bundle ID.
-- Physical iPhone/iPad trusted by the Mac for device builds and install checks.
+For direct archive and export commands, existing profiles remain the default.
+If updates are authorized, pass `-allowProvisioningUpdates`. For team-key
+authentication also pass `-authenticationKeyPath`, `-authenticationKeyID` and
+`-authenticationKeyIssuerID` from the protected signing environment. Keep raw
+Xcode output private. Validate the final signature, application identifier,
+Keychain groups and device coverage when applicable.
 
 When an App ID capability or container assignment changes, treat every affected
 provisioning profile as stale. Regenerate, download, install, and inspect the
@@ -92,7 +109,11 @@ release evidence.
 Check identities without exposing secrets:
 
 ```bash
-security find-identity -v -p codesigning
+security find-identity -v -p codesigning | awk '
+  /"Apple Development:/ { dev++ }
+  /"Apple Distribution:/ { dist++ }
+  /"Developer ID Application:/ { mac++ }
+  END { print "Development", dev+0, "Distribution", dist+0, "Developer ID", mac+0 }'
 ```
 
 Expect distinct identities for different signing domains, for example:
@@ -130,8 +151,7 @@ kinko exec --env IOS_DISTRIBUTION_SIGNING_IDENTITY,APPLE_TEAM_ID -- mise run arc
 kinko exec --env IOS_DISTRIBUTION_SIGNING_IDENTITY,APPLE_TEAM_ID -- mise run export:ios-app
 ```
 
-If no task exists, use `xcodebuild` with automatic signing and avoid hardcoding
-an incompatible certificate name:
+With installed profiles, use the project's signing settings for archive and export.
 
 ```bash
 xcodebuild \
@@ -140,17 +160,12 @@ xcodebuild \
   -configuration Release \
   -destination 'generic/platform=iOS' \
   -archivePath .build/xcode-archives/<Scheme>.xcarchive \
-  -allowProvisioningUpdates \
-  -allowProvisioningDeviceRegistration \
-  CODE_SIGN_STYLE=Automatic \
-  DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
   archive
 
 xcodebuild -exportArchive \
   -archivePath .build/xcode-archives/<Scheme>.xcarchive \
   -exportPath .build/xcode-exports/<Scheme> \
-  -exportOptionsPlist <ExportOptions>.plist \
-  -allowProvisioningUpdates
+  -exportOptionsPlist <ExportOptions>.plist
 ```
 
 Validate archive metadata with `plutil` and exported IPA presence. Do not record

@@ -6,6 +6,11 @@ description: Use when setting up or verifying Apple Developer ID signing credent
 # Apple Notarization Setup
 
 Use this skill before local Homebrew Cask DMG release builds.
+For a local Xcode app build, follow `verification/cli-signing.md`. Check installed
+profiles first. App Store Connect team keys can authorize provisioning.
+An account password, an individual upload key and a Developer ID Application
+certificate serve different purposes. Do not request notarization credentials
+for a development build.
 
 ## Credential Safety
 
@@ -42,7 +47,7 @@ done
 Check local certificates:
 
 ```bash
-security find-identity -v -p codesigning
+security find-identity -v -p codesigning | awk '/"Developer ID Application:/ { n++ } END { print "Developer ID identities", n+0 }'
 ```
 
 Expect a valid `Developer ID Application` identity matching the stored identity

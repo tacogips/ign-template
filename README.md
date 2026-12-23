@@ -27,7 +27,7 @@ ign checkout github.com/tacogips/ign-template/go-v1 ./my-project
 | `ios-app-v1` | SwiftUI iOS app with SwiftPM modules, Xcode project wrapper, simulator checks, and iOS archive/export helpers |
 | `odin-v1` | Odin with mise, Raven, Quint model checking and Lean 4 native proofs |
 | `python-v1` | Modern Python project with uv, src layout, Ruff, and pytest |
-| `swift-v1` | SwiftPM project with mise, Homebrew formula, and macOS Cask release support |
+| `swift-v1` | SwiftPM project with mise, optional [Xcode app signing](swift-v1/verification/cli-signing.md), Homebrew formula and macOS Cask release support |
 | `tauri-v1` | Tauri desktop app with Bun, Vite, TypeScript, Rust, and mise configuration |
 
 Runtime defaults are pinned to Go `1.27.3`, Node.js `24.22.1`, Bun `1.4.4`,
@@ -99,6 +99,11 @@ template's native toolchain.
 | `rust-v1` | Rust and Cargo via `mise run test-cargo`, or cargo-nextest via `mise run test` |
 | `swift-v1` | Swift and SwiftPM via `mise run test` |
 | `tauri-v1` | Bun, Rust, Cargo, and platform Tauri libraries via `mise run verify` |
+
+To test the optional Swift signing helper from this repository, run
+`python3 -B tests/test_swift_generated.py`. It checks out `swift-v1` with the
+local `ign` command and tests the generated helper with a simulated `xcodebuild`.
+No Apple account or signing credentials are needed for this test.
 
 ## Development Environment
 

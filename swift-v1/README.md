@@ -22,6 +22,13 @@ name contains hyphens, keep `PROJECT_NAME` and `EXECUTABLE_NAME` hyphenated as
 needed, but use identifier-safe values such as `AppCore`, `AppCLI`, and
 `AppCommand` for Swift module/type variables.
 
+## Optional Xcode app signing
+
+The generated SwiftPM CLI needs no Apple account. If you add an iOS or macOS app,
+use `mise run build:xcode -- --help` to build its project or workspace from Terminal.
+The default uses installed profiles. The [signing guide](verification/cli-signing.md)
+explains team API keys, the Xcode account option and separate device registration.
+
 ## Homebrew Formula
 
 Build local formula archives:

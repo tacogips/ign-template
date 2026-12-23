@@ -12,6 +12,14 @@ release/
 **/.env
 **/*.private*
 
+# Local signing materials
+Local.xcconfig
+*.p8
+*.p12
+*.mobileprovision
+*.provisionprofile
+*.xcarchive/
+
 # IDE and OS metadata
 .idea/
 .vscode/

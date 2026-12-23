@@ -61,6 +61,10 @@ run = "mise tasks ls"
 description = "Build the Swift package"
 run = "swift build"
 
+[tasks."build:xcode"]
+description = "Build an Xcode app with installed profiles or explicit development provisioning"
+run = "python3 scripts/build-xcode.py"
+
 [tasks.run]
 description = "Run the executable"
 run = "swift run @ign-var:EXECUTABLE_NAME={current_dir}@"
