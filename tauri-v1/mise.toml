@@ -72,34 +72,50 @@ run = "bun install"
 
 [tasks.dev]
 description = "Run the Tauri app in development mode"
+depends = ["builds:prepare"]
 run = "bun run tauri dev"
+
+[tasks."builds:prepare"]
+description = "Link build output to ~/.builds (or BUILDS_ROOT)"
+run = '''
+set -e
+bash scripts/builds-dir.sh prepare cargo-target target
+bash scripts/builds-dir.sh prepare cargo-target src-tauri/target
+'''
 
 [tasks.build]
 description = "Build frontend assets and the Tauri desktop binary"
+depends = ["builds:prepare"]
 run = "bun run build && CARGO_TERM_QUIET=true cargo build --release --manifest-path src-tauri/Cargo.toml"
 
 [tasks.tauri-build]
 description = "Build the app through the Tauri CLI"
+depends = ["builds:prepare"]
 run = "CARGO_TERM_QUIET=true bun run tauri build"
 
 [tasks.test]
 description = "Run frontend and backend tests"
+depends = ["builds:prepare"]
 run = "bun run typecheck && mise run test-rust"
 
 [tasks.test-rust]
 description = "Run cargo test for the Tauri backend"
+depends = ["builds:prepare"]
 run = "CARGO_TERM_QUIET=true cargo test --manifest-path src-tauri/Cargo.toml"
 
 [tasks.check]
 description = "Run frontend typecheck and backend cargo check"
+depends = ["builds:prepare"]
 run = "bun run typecheck && mise run check-rust"
 
 [tasks.check-rust]
 description = "Run cargo check for the Tauri backend"
+depends = ["builds:prepare"]
 run = "CARGO_TERM_QUIET=true cargo check --manifest-path src-tauri/Cargo.toml"
 
 [tasks.clippy]
 description = "Run clippy for the Tauri backend"
+depends = ["builds:prepare"]
 run = "mise run lint-rust"
 
 [tasks.lint-ts]
@@ -108,6 +124,7 @@ run = "bash scripts/lint-ts.sh"
 
 [tasks.lint-rust]
 description = "Run Rust lint checks"
+depends = ["builds:prepare"]
 run = "bash scripts/lint-rust.sh"
 
 [tasks.fmt]
@@ -128,7 +145,12 @@ run = "mise run lint && mise run check-rust && mise run test-rust"
 
 [tasks.clean]
 description = "Clean build artifacts"
-run = "rm -rf dist node_modules src-tauri/target target"
+run = '''
+set -e
+bash scripts/builds-dir.sh clean cargo-target target
+bash scripts/builds-dir.sh clean cargo-target src-tauri/target
+rm -rf dist node_modules
+'''
 
 [tasks.ci]
 description = "Run all CI checks"

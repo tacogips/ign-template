@@ -27,13 +27,19 @@ class GeneratedRavenTest(unittest.TestCase):
         cls.tools.mkdir()
         for name in ("python", "python3"):
             (cls.tools / name).symlink_to(sys.executable)
+        # mise shims look up tools through HOME, which the fixture replaces.
+        # Resolve the compiler first, then keep the shims off the fixture PATH.
+        found = shutil.which("odin")
+        if found is None:
+            raise RuntimeError("Odin must be on PATH")
+        cls.compiler = str(Path(subprocess.run(
+            [found, "root"], capture_output=True, text=True, check=True).stdout.strip()) / "odin")
+        paths = [entry for entry in os.environ["PATH"].split(os.pathsep)
+                 if (Path(entry) / "odin").resolve().name != "mise"]
         cls.env = dict(os.environ, HOME=str(cls.home),
-                       PATH=str(cls.tools) + os.pathsep + os.environ["PATH"])
+                       PATH=os.pathsep.join([str(cls.tools), str(Path(cls.compiler).parent), *paths]))
         for name in ("ODIN_BUILD_ROOT", "RAVEN_BUILD_ROOT", "XDG_CONFIG_HOME"):
             cls.env.pop(name, None)
-        cls.compiler = shutil.which("odin")
-        if cls.compiler is None:
-            raise RuntimeError("Odin must be on PATH")
         initial = cls.generate("native")
         cls.raven = cls.tools / "raven"
         subprocess.run([cls.compiler, "build", "cli", f"-out:{cls.raven}"],

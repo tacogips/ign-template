@@ -2,7 +2,7 @@
 # It is NOT for the ign-template repository itself.
 
 # Swift build artifacts
-.build/
+.build
 .swiftpm/
 dist/
 release/

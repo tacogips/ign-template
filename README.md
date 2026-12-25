@@ -105,6 +105,8 @@ To test the optional Swift signing helper from this repository, run
 local `ign` command and tests the generated helper with a simulated `xcodebuild`.
 No Apple account or signing credentials are needed for this test.
 
+To test the generated Odin projects, run `mise run test-odin`.
+
 ## Development Environment
 
 This repository includes a mise configuration for reproducible tooling and tasks:

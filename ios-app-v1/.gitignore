@@ -2,9 +2,9 @@
 # It is NOT for the ign-template repository itself.
 
 # Swift and Xcode build artifacts
-.build/
+.build
 .swiftpm/
-DerivedData/
+DerivedData
 *.xcresult
 *.xcarchive
 **/xcuserdata/

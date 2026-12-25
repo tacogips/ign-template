@@ -57,25 +57,40 @@ run = 'lean -DwarningAsError=true -- "$usage_file"'
 description = "Show available tasks"
 run = "mise tasks ls"
 
+[tasks."builds:prepare"]
+description = "Link build output to ~/.builds (or BUILDS_ROOT)"
+run = '''
+set -e
+bash scripts/builds-dir.sh prepare swift .build
+'''
+
 [tasks.build]
 description = "Build the Swift package"
+depends = ["builds:prepare"]
 run = "swift build"
 
 [tasks."build:xcode"]
 description = "Build an Xcode app with installed profiles or explicit development provisioning"
+depends = ["builds:prepare"]
 run = "python3 scripts/build-xcode.py"
 
 [tasks.run]
 description = "Run the executable"
+depends = ["builds:prepare"]
 run = "swift run @ign-var:EXECUTABLE_NAME={current_dir}@"
 
 [tasks.test]
 description = "Run Swift tests"
+depends = ["builds:prepare"]
 run = "swift test"
 
 [tasks.clean]
 description = "Clean SwiftPM and release artifacts"
-run = "rm -rf .build dist release"
+run = '''
+set -e
+bash scripts/builds-dir.sh clean swift .build
+rm -rf dist release
+'''
 
 [tasks.lint]
 description = "Run SwiftLint"
@@ -83,6 +98,7 @@ run = "swiftlint"
 
 [tasks."build:homebrew"]
 description = "Build Homebrew formula archives"
+depends = ["builds:prepare"]
 run = "scripts/build-homebrew-release.sh"
 
 [tasks."homebrew:formula"]
@@ -101,6 +117,7 @@ scripts/render-homebrew-formula.sh "$1" "@ign-var:HOMEBREW_TAP_DIR=../homebrew-t
 
 [tasks."build:homebrew-cask"]
 description = "Build signed and notarized Homebrew Cask DMGs"
+depends = ["builds:prepare"]
 run = "scripts/build-homebrew-cask-release.sh"
 
 [tasks."homebrew:cask"]
@@ -119,6 +136,7 @@ scripts/render-homebrew-cask.sh "$1" "@ign-var:HOMEBREW_TAP_DIR=../homebrew-tap@
 
 [tasks."release:homebrew-cask-local"]
 description = "Build, notarize, upload, and render a cask for a release tag"
+depends = ["builds:prepare"]
 run = "scripts/release-homebrew-cask-local.sh"
 
 [tasks.install-git-hooks]

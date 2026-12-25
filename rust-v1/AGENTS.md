@@ -314,7 +314,8 @@ When implementing from a plan:
 - Create meaningful commit messages
 - Keep commits focused and atomic
 - Follow conventional commit format when appropriate
-- **Worktree & `target/` cleanup**: When developing in `git worktree` checkouts, share `SCCACHE_DIR` across worktrees (keep the default `~/.cargo` as `CARGO_HOME`; never override it per project, because mise links the Rust toolchain machine-wide through `$CARGO_HOME/bin`), and immediately after merging a worktree branch delete its `target/` directory and remove the worktree (`rm -rf <worktree>/target && git worktree remove <worktree> && rm -rf <worktree>`).
+- **Build output location**: `target` must link to `~/.builds` (override with `BUILDS_ROOT`). mise build tasks do this; run `mise run builds:prepare` before invoking build tools directly. Before removing a checkout, run `mise run clean`, because deleting the link leaves its output behind.
+- **Worktree & `target/` cleanup**: When developing in `git worktree` checkouts, share `SCCACHE_DIR` across worktrees (keep the default `~/.cargo` as `CARGO_HOME`; never override it per project, because mise links the Rust toolchain machine-wide through `$CARGO_HOME/bin`), and immediately after merging a worktree branch delete its `target/` directory and remove the worktree (`mise run -C <worktree> clean && git worktree remove <worktree> && rm -rf <worktree>`).
 
 ## Implementation Progress Tracking
 

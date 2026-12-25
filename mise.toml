@@ -28,9 +28,12 @@ fi
 [tools]
 go = "1.27.3"
 golangci-lint = "latest"
-"github:tacogips/ign" = "latest"
+"github:tacogips/ign" = "0.1.26"
 gitleaks = "latest"
 pre-commit = "latest"
+# The generated Odin project tests need the versions that odin-v1 declares.
+odin = "dev-2026-12"
+python = "3.13.18"
 
 [tasks.default]
 description = "Show available tasks"
@@ -98,6 +101,10 @@ for json in ./*/ign-template.json; do
   fi
 done
 '''
+
+[tasks.test-odin]
+description = "Generate projects from odin-v1 and test them"
+run = "python3 -B -m unittest tests.test_odin_generated"
 
 [tasks.install-git-hooks]
 description = "Install mise tools and the repository pre-commit hook"

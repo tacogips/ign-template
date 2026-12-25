@@ -70,4 +70,5 @@ Run secret-dependent commands through `kinko exec`. Never commit secret values.
 
 ## Worktree & Build Artifact Cleanup
 
+- **Build output location**: `target` and `src-tauri/target` must link to `~/.builds` (override with `BUILDS_ROOT`). mise build tasks do this; run `mise run builds:prepare` before invoking build tools directly. Before removing a checkout, run `mise run clean`, because deleting the link leaves its output behind.
 - **Worktree & build artifact cleanup**: When developing in `git worktree` checkouts, share `SCCACHE_DIR` across worktrees (keep the default `~/.cargo` as `CARGO_HOME`; never override it per project), and immediately after merging a worktree branch delete its build directories (`src-tauri/target/`, `target/`, `node_modules/`, `dist/`) and remove the worktree (`git worktree remove <worktree> && rm -rf <worktree>`).

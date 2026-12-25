@@ -69,4 +69,5 @@ iOS archive/export tasks.
 
 ## Worktree & Build Artifact Cleanup
 
+- **Build output location**: `.build` and `DerivedData` must link to `~/.builds` (override with `BUILDS_ROOT`). mise build tasks do this; run `mise run builds:prepare` before invoking build tools directly. Before removing a checkout, run `mise run clean`, because deleting the link leaves its output behind.
 - **Worktree & build artifact cleanup**: When developing in `git worktree` checkouts, immediately after merging a worktree branch delete its build directories (`.build/`, `DerivedData/`, `build/`) and remove the worktree (`git worktree remove <worktree> && rm -rf <worktree>`).

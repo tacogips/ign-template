@@ -2,7 +2,7 @@
 # It is NOT for the ign-template repository itself.
 
 # Rust build artifacts
-/target/
+/target
 **/*.rs.bk
 *.pdb
 

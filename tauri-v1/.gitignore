@@ -9,8 +9,8 @@
 *.tsbuildinfo
 
 # Rust and Tauri build artifacts
-/target/
-/src-tauri/target/
+/target
+/src-tauri/target
 **/*.rs.bk
 *.pdb
 

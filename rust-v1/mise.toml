@@ -86,41 +86,57 @@ run = 'lean -DwarningAsError=true -- "$usage_file"'
 description = "Show available tasks"
 run = "mise tasks ls"
 
+[tasks."builds:prepare"]
+description = "Link build output to ~/.builds (or BUILDS_ROOT)"
+run = '''
+set -e
+bash scripts/builds-dir.sh prepare cargo-target target
+'''
+
 [tasks.build]
 description = "Build the binary"
+depends = ["builds:prepare"]
 run = "cargo build"
 
 [tasks.build-release]
 description = "Build the release binary"
+depends = ["builds:prepare"]
 run = "cargo build --release"
 
 [tasks.run]
 description = "Run the application"
+depends = ["builds:prepare"]
 run = "cargo run"
 
 [tasks.test]
 description = "Run tests with nextest"
+depends = ["builds:prepare"]
 run = "cargo nextest run"
 
 [tasks.test-verbose]
 description = "Run tests with verbose output"
+depends = ["builds:prepare"]
 run = "cargo nextest run --no-capture"
 
 [tasks.test-cargo]
 description = "Run tests with cargo test"
+depends = ["builds:prepare"]
 run = "cargo test"
 
 [tasks.check]
 description = "Run cargo check"
+depends = ["builds:prepare"]
 run = "cargo check"
 
 [tasks.check-pkg]
 description = "Fast type-check for a single workspace package (skips codegen and linking)"
+depends = ["builds:prepare"]
 usage = 'arg "<pkg>" help="Workspace package name"'
 run = 'cargo check -p "$usage_pkg"'
 
 [tasks.timings]
 description = "Build with Cargo HTML timing report to diagnose rebuild bottlenecks"
+depends = ["builds:prepare"]
 run = "cargo build --timings"
 
 [tasks.sccache-stats]
@@ -133,18 +149,22 @@ run = "rustup toolchain install nightly --component rustc-codegen-cranelift-prev
 
 [tasks.check-nightly]
 description = "Run cargo check with nightly parallel rustc frontend (--jobs-frontend, default 4)"
+depends = ["builds:prepare"]
 run = 'RUSTFLAGS="-Zunstable-options --jobs-frontend=${RUST_FRONTEND_JOBS:-4}" cargo +nightly check'
 
 [tasks.build-cranelift]
 description = "Fast dev build using nightly Cranelift codegen backend"
+depends = ["builds:prepare"]
 run = "CARGO_PROFILE_DEV_CODEGEN_BACKEND=cranelift cargo +nightly build -Zcodegen-backend"
 
 [tasks.test-cranelift]
 description = "Fast dev test run using nightly Cranelift codegen backend"
+depends = ["builds:prepare"]
 run = "CARGO_PROFILE_DEV_CODEGEN_BACKEND=cranelift cargo +nightly nextest run -Zcodegen-backend"
 
 [tasks.clippy]
 description = "Run clippy"
+depends = ["builds:prepare"]
 run = "cargo clippy --all-targets -- -D warnings"
 
 [tasks.fmt]
@@ -161,14 +181,19 @@ run = "mise run fmt-check && mise run clippy"
 
 [tasks.clean]
 description = "Clean build artifacts"
-run = "cargo clean"
+run = '''
+set -e
+bash scripts/builds-dir.sh clean cargo-target target
+'''
 
 [tasks.doc]
 description = "Generate documentation"
+depends = ["builds:prepare"]
 run = "cargo doc --no-deps"
 
 [tasks.doc-open]
 description = "Generate and open documentation"
+depends = ["builds:prepare"]
 run = "cargo doc --no-deps --open"
 
 [tasks.audit]

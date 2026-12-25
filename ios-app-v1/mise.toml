@@ -61,32 +61,47 @@ run = 'lean -DwarningAsError=true -- "$usage_file"'
 description = "Show available tasks"
 run = "mise tasks ls"
 
+[tasks."builds:prepare"]
+description = "Link build output to ~/.builds (or BUILDS_ROOT)"
+run = '''
+set -e
+bash scripts/builds-dir.sh prepare swift .build
+bash scripts/builds-dir.sh prepare swift DerivedData
+'''
+
 [tasks.build]
 description = "Build the Swift package"
+depends = ["builds:prepare"]
 run = "swift build"
 
 [tasks.test]
 description = "Run Swift tests"
+depends = ["builds:prepare"]
 run = "swift test"
 
 [tasks."build:app"]
 description = "Build the iPhone/iPad simulator app bundles"
+depends = ["builds:prepare"]
 run = "scripts/build-app-targets.py"
 
 [tasks."smoke:simulator-app"]
 description = "Install and launch-smoke the simulator app bundles"
+depends = ["builds:prepare"]
 run = "scripts/smoke-simulator-app.py"
 
 [tasks."archive:ios-app"]
 description = "Build and validate an unsigned generic iOS archive"
+depends = ["builds:prepare"]
 run = "scripts/archive-ios-app.py"
 
 [tasks."archive:ios-app-signed"]
 description = "Build a signed generic iOS archive"
+depends = ["builds:prepare"]
 run = "scripts/archive-ios-app-signed.py"
 
 [tasks."export:ios-app"]
 description = "Export a signed iOS archive for App Store Connect"
+depends = ["builds:prepare"]
 run = "scripts/export-ios-app.py"
 
 [tasks."check:ios-ipa"]
@@ -99,7 +114,12 @@ run = "swiftlint"
 
 [tasks.clean]
 description = "Clean SwiftPM, Xcode, and export artifacts"
-run = "rm -rf .build DerivedData dist release"
+run = '''
+set -e
+bash scripts/builds-dir.sh clean swift .build
+bash scripts/builds-dir.sh clean swift DerivedData
+rm -rf dist release
+'''
 
 [tasks.install-git-hooks]
 description = "Install mise tools and the repository pre-commit hook"

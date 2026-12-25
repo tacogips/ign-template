@@ -6,6 +6,9 @@ implement the smallest change that satisfies it, then run `mise run test`.
 Keep generated traces and binaries under .raven. Check in a minimized failing
 trace under tests when it becomes a regression test.
 
+Compile checks and tests with `-o:none`. Use `-o:speed` only for the release
+check (`ODIN_CHECK_RELEASE=1`), benchmarks and shipped binaries.
+
 Use the homebrew-release skill for Odin CLI archives, GitHub Releases for
 Homebrew, tap formula updates and installation checks.
 
@@ -58,5 +61,8 @@ After bootstrap, use `raven builds prepare` and `raven home` from the
 checkout root. Check `raven builds path` for the configured destination.
 Apply the same checks before and after preparation with these commands. Stop on placement errors. Never replace an existing directory or link
 during normal setup. Use the captured paths after switching HOME.
+Create Git worktrees outside `.raven`; its contents expire. When a worktree is
+finished, run `builds-gc --checkout <worktree> --apply` if that command is
+installed, then remove the worktree.
 For disposable foreground test binaries use `raven builds run` and the
 child's `RAVEN_RUN_DIR`. Keep durable evidence outside that directory.
