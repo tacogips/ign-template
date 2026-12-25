@@ -128,6 +128,19 @@ class GeneratedRavenTest(unittest.TestCase):
                          str(destination))
         self.assertFalse(destination.exists())
 
+    def test_memory_safety_rules_ship_and_run(self):
+        project = self.generate("safety")
+        safety = project / ".agents/odin-safety"
+        texts = [(project / tree / "skills/odin-coding/SKILL.md").read_text() for tree in (".claude", ".codex")]
+        self.assertEqual(texts[0], texts[1])
+        self.assertIn(".agents/odin-safety/GUIDE.md", texts[0])
+        self.assertIn("mise run verify:safety", (project / "AGENTS.md").read_text())
+        self.invoke(project, sys.executable, "-B", str(safety / "check.py"))
+        self.invoke(project, sys.executable, "-B", str(safety / "test_check.py"))
+        flags = ("-vet", "-vet-nil-deref", "-vet-uninitialized", "-vet-atomic-access", "-o:none",
+                 "-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true")
+        self.invoke(project, sys.executable, "scripts/odin-build.py", "test", str(safety / "examples"), *flags)
+
     def test_partial_preparation_requires_separate_retry(self):
         project = self.generate("partial")
         home = self.expected(project, self.home / ".builds/raven", 16)

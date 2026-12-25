@@ -48,7 +48,7 @@ depends = ["build:cli"]
 run = "bin/raven verify"
 
 [tasks.test]
-depends = ["verify:packages", "build:cli"]
+depends = ["verify:packages", "verify:safety", "build:cli"]
 run = [
   "bin/raven verify",
   "python tests/build_paths.py",
@@ -115,6 +115,18 @@ run = [
 description = "Build the IR worker .raven/raven-ir when ir/ changed (content fingerprint)"
 depends = ["build:cli"]
 run = "bin/raven ir build-worker"
+
+[tasks."verify:safety"]
+description = "Find unsafe thread, defer and memory patterns and test the safe examples"
+depends = ["builds:prepare"]
+run = '''
+set -eu
+safety=.agents/odin-safety
+python -B "$safety/check.py"
+python -B "$safety/test_check.py"
+odin check src -vet-nil-deref -vet-uninitialized -vet-atomic-access
+python -B scripts/odin-build.py test "$safety/examples" -vet -vet-nil-deref -vet-uninitialized -vet-atomic-access -o:none -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true
+'''
 
 [tasks."verify:packages"]
 depends = ["builds:prepare"]

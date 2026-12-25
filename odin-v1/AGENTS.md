@@ -6,6 +6,10 @@ implement the smallest change that satisfies it, then run `mise run test`.
 Keep generated traces and binaries under .raven. Check in a minimized failing
 trace under tests when it becomes a regression test.
 
+Threads, `defer` cleanup, allocations and foreign callbacks follow the memory
+safety rules of the odin-coding skill, with details in `.agents/odin-safety/GUIDE.md`.
+Run `mise run verify:safety` after changing Odin code.
+
 Compile checks and tests with `-o:none`. Use `-o:speed` only for the release
 check (`ODIN_CHECK_RELEASE=1`), benchmarks and shipped binaries.
 

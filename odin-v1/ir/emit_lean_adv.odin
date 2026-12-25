@@ -1779,6 +1779,7 @@ la_prepare_proc :: proc(q: ^LA, p: ^Proc_Decl) -> (params: []string, names: []st
             q.writes[i] = true
         }
     }
+    // safety: this file never deletes the lists; the extractor leaves its memory to the allocator's owner.
     return ps[:], ns[:]
 }
 

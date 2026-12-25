@@ -503,9 +503,9 @@ class BuildPaths(unittest.TestCase):
     def test_nested_publication_collision_preserves_occupant(self):
         for cross_volume in (False, True):
             with self.subTest(cross_volume=cross_volume), tempfile.TemporaryDirectory() as tmp:
-                project = Path(tmp) / "project"
+                project = Path(tmp).resolve() / "project"
                 project.mkdir()
-                root = Path(tmp) / "builds"
+                root = Path(tmp).resolve() / "builds"
                 target = checkout_dir(project, root)
                 for name in (".raven", "_apalache-out"):
                     (project / name).mkdir()
@@ -654,9 +654,9 @@ class BuildPaths(unittest.TestCase):
     def test_failed_created_directory_removal_retains_parent(self):
         for cross_volume in (False, True):
             with self.subTest(cross_volume=cross_volume), tempfile.TemporaryDirectory() as tmp:
-                project = Path(tmp) / "project"
+                project = Path(tmp).resolve() / "project"
                 project.mkdir()
-                root = Path(tmp) / "builds"
+                root = Path(tmp).resolve() / "builds"
                 target = checkout_dir(project, root)
                 local = project / ".raven"
                 paired = project / "_apalache-out"
