@@ -6,9 +6,15 @@ Run from the project root. Review the configuration before trusting it.
 ```text
 mise trust
 mise install
+mise run raven:checkout
 mise run build:cli
 mise run test
 ```
+
+On a newly generated project, `mise run raven:checkout` registers and fetches
+the pinned `tacogips/raven` submodule at `vendor/raven`. Commit `.gitmodules`
+and the `vendor/raven` gitlink with your project. Subsequent clones can use
+`git submodule update --init`. The build task also initializes the submodule.
 
 The first model check downloads Apalache and TLC through Quint. Use
 `mise run verify` for model checking, replay and native proof integration.
@@ -45,10 +51,6 @@ Use `raven builds path` to inspect the configured migration destination,
 `raven builds prepare` to create links and `raven builds migrate` to move
 existing outputs while idle. The native CLI embeds the same setup script
 used by mise and invokes it with isolated Python 3.11+ on first use.
-For a vendored checkout, apply the guarded sequence in AGENTS.md before
-writing verification artifacts, substituting `vendor/raven/cli/build_paths.py`
-for `cli/build_paths.py` in every resolver command. Check both the configured
-destination and active link before and after preparation; stop on any mismatch.
 
 With an explicit build directory, a local output directory or a mismatched
 link stops preparation before any verification command writes to it. Use

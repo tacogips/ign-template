@@ -64,6 +64,10 @@ ign checkout github.com/tacogips/ign-template/swift-v1 --dry-run
 ign checkout github.com/tacogips/ign-template/tauri-v1 --dry-run
 ```
 
+For each generated Odin project, run `mise run raven:checkout` to install the
+pinned `vendor/raven` Git submodule. The `build:cli` task also initializes it
+automatically. Include the gitlink and `.gitmodules` in the project commit.
+
 ## Lean 4 Verification
 
 Every generated project declares Lean 4.36.0 and Lake in mise. Enable the

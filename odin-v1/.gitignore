@@ -3,6 +3,7 @@ _apalache-out
 /.mise/
 mise.local.toml
 /bin/
+/vendor/
 /.claude/settings.local.json
 
 # Local build artifacts
@@ -18,3 +19,11 @@ mise.local.toml
 .DS_Store
 __pycache__/
 *.pyc
+
+# Compatibility paths linked to the Raven submodule by raven:checkout
+/ir
+/quint-odin
+/lean-odin/Audit.lean
+/lean-odin/audit_axioms.py
+/lean-odin/bindings.py
+/lean-odin/runtime.c

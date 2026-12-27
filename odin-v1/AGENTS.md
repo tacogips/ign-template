@@ -26,16 +26,16 @@ when replacing the sample packages with your own.
 Run this sequence before changing HOME or writing output:
 
 ```sh
-expected=$(python -IB cli/build_paths.py --project . --print-path) || exit $?
+expected=$(python -IB vendor/raven/cli/build_paths.py --project . --print-path) || exit $?
 if [ -L "$expected" ]; then echo "Invalid configured Raven destination" >&2; exit 1; fi
 if [ -e .raven ] || [ -L .raven ]; then
-  active=$(python -IB cli/build_paths.py --project . --print-home) || exit $?
+  active=$(python -IB vendor/raven/cli/build_paths.py --project . --print-home) || exit $?
   if [ ! -L .raven ] || [ ! -d .raven ] || [ "$active" != "$expected" ]; then
     echo "Invalid Raven placement" >&2; exit 1
   fi
 fi
-python -IB cli/build_paths.py --project . || exit $?
-output=$(python -IB cli/build_paths.py --project . --print-home) || exit $?
+python -IB vendor/raven/cli/build_paths.py --project . || exit $?
+output=$(python -IB vendor/raven/cli/build_paths.py --project . --print-home) || exit $?
 if [ -L "$expected" ] || [ ! -L .raven ] || [ ! -d .raven ] || [ "$output" != "$expected" ]; then
   echo "Invalid Raven placement" >&2; exit 1
 fi

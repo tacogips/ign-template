@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "cli"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "vendor/raven/cli"))
 import build_paths
 from build_paths import active_home, checkout_dir, configured_dir, prepare
 

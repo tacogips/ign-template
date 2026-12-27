@@ -11,7 +11,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 DEPS = Path(".agents/skills/odin-package-design/scripts/deps.py")
-RESOLVER = Path("cli/build_paths.py")
+RESOLVER = Path("vendor/raven/cli/build_paths.py")
 ODIN_PATHS = Path("scripts/odin_paths.py")
 
 
@@ -40,9 +40,21 @@ class GeneratedRavenTest(unittest.TestCase):
                        PATH=os.pathsep.join([str(cls.tools), str(Path(cls.compiler).parent), *paths]))
         for name in ("ODIN_BUILD_ROOT", "RAVEN_BUILD_ROOT", "XDG_CONFIG_HOME"):
             cls.env.pop(name, None)
+        upstream = "https://github.com/tacogips/raven.git"
+        mirror = cls.base / "raven.git"
+        subprocess.run(["git", "clone", "--quiet", "--bare", upstream, str(mirror)],
+                       env=cls.env, check=True)
+        count = int(cls.env.get("GIT_CONFIG_COUNT", "0"))
+        cls.env.update({
+            "GIT_CONFIG_COUNT": str(count + 2),
+            f"GIT_CONFIG_KEY_{count}": f"url.{mirror.as_uri()}.insteadOf",
+            f"GIT_CONFIG_VALUE_{count}": upstream,
+            f"GIT_CONFIG_KEY_{count + 1}": "protocol.file.allow",
+            f"GIT_CONFIG_VALUE_{count + 1}": "always",
+        })
         initial = cls.generate("native")
         cls.raven = cls.tools / "raven"
-        subprocess.run([cls.compiler, "build", "cli", f"-out:{cls.raven}"],
+        subprocess.run([cls.compiler, "build", "vendor/raven/cli", f"-out:{cls.raven}"],
                        cwd=initial, env=cls.env, check=True)
 
     @classmethod
@@ -55,7 +67,19 @@ class GeneratedRavenTest(unittest.TestCase):
              "--var", "HOMEBREW_TAP=user/tap"],
             env=cls.env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, check=True,
         )
+        subprocess.run([sys.executable, "-B", "scripts/raven-setup.py"], cwd=project,
+                       env=cls.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True)
         return project
+
+    def test_raven_is_captured_as_a_submodule(self):
+        project = self.generate("gitlink")
+        self.assertFalse((project / "cli").exists())
+        stage = self.invoke(project, "git", "ls-files", "--stage", "vendor/raven").stdout
+        revision = self.invoke(project, "git", "-C", "vendor/raven", "rev-parse", "HEAD").stdout.strip()
+        self.assertEqual(stage, f"160000 {revision} 0\tvendor/raven\n")
+        self.invoke(project, "git", "check-ignore", "vendor/unrelated.odin")
+        self.assertEqual((project / "ir").readlink(), Path("vendor/raven/ir"))
+        self.assertEqual((project / "quint-odin").readlink(), Path("vendor/raven/quint-odin"))
 
     def invoke(self, project, *command, env=None, status=0):
         result = subprocess.run(command, cwd=project, env=self.env if env is None else env,
@@ -71,7 +95,7 @@ class GeneratedRavenTest(unittest.TestCase):
         return parent / f"same-{digest[:length]}"
 
     def assert_home(self, project, expected, env=None):
-        for result in (self.python(project, RESOLVER, "--print-home", env=env),
+        for result in (self.python(project, RESOLVER, "--project", ".", "--print-home", env=env),
                        self.invoke(project, self.raven, "home", env=env)):
             self.assertEqual(result.stdout.removesuffix("\n"), str(expected))
 

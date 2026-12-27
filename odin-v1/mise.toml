@@ -29,6 +29,8 @@ windows-x64 = { asset_pattern = "lean-*-windows.tar.zst" }
 
 [env]
 _.path = ["./bin"]
+# Select only the Lean executable while Raven is pinned to the initial revision.
+RAVEN_TOOL_LEAN = { value = """{% if env.RAVEN_TOOL_LEAN %}{{ env.RAVEN_TOOL_LEAN }}{% else %}{{ tools["github:leanprover/lean4"].path }}/bin/lean{% if os() == "windows" %}.exe{% endif %}{% endif %}""", tools = true }
 
 [tasks.odin]
 description = "Build, run, or test an Odin package with output outside the checkout"
@@ -92,23 +94,28 @@ description = "Check the verified core or a standalone Lean proof"
 usage = 'arg "[file]" help="Lean proof file" default="proofs/Verified.lean"'
 run = 'bin/raven-lean prove "$usage_file"'
 
-# Native CLI (cli/): one binary plus raven-ir / raven-lean / raven-quint aliases in ignored bin/.
+[tasks."raven:checkout"]
+description = "Initialize the pinned Raven Git submodule"
+run = "python -B scripts/raven-setup.py"
+
 [tasks."builds:prepare"]
+depends = ["raven:checkout"]
 description = "Link Raven and Apalache scratch directories to per-checkout storage"
-run = "python cli/build_paths.py"
+run = "python -IB vendor/raven/cli/build_paths.py --project ."
 
 [tasks."builds:migrate"]
+depends = ["raven:checkout"]
 description = "Move existing local scratch directories to per-checkout storage while idle"
-run = "python cli/build_paths.py --migrate"
+run = "python -IB vendor/raven/cli/build_paths.py --project . --migrate"
 
 [tasks."build:cli"]
 depends = ["builds:prepare"]
-description = "Build bin/raven and its alias links from cli/ (clean-checkout bootstrap)"
-sources = ["cli/*.odin", "ir/args/*.odin", "cli/build_paths.py", "cli/run_dir.py", "cli/raven-builds.md"]
+description = "Build Raven from the pinned Git submodule"
+sources = ["vendor/raven/cli/*", "vendor/raven/ir/args/*.odin", "vendor/raven/.git", "scripts/raven-setup.py"]
 outputs = ["bin/raven", "bin/raven-ir", "bin/raven-lean", "bin/raven-quint"]
 run = [
-  "odin build cli -out:cli/raven-boot",
-  "cli/raven-boot install bin",
+  "odin build vendor/raven/cli -o:none -out:.raven/raven-boot",
+  ".raven/raven-boot install bin",
 ]
 
 [tasks."build:ir"]
@@ -134,8 +141,8 @@ run = '''
 set -eu
 deps=.agents/skills/odin-package-design/scripts/deps.py
 python -B .agents/skills/odin-package-design/scripts/darwin_imports.py .
-python "$deps" ir/kernel --forbid cli --forbid quint-odin
+python "$deps" ir/kernel --forbid vendor/raven/cli --forbid quint-odin
 python "$deps" ir --attribute raven_checked --attribute raven_wrap --require ir/kernel
-python "$deps" replay --require counter --require quint-odin --forbid cli
-python "$deps" quint-odin --forbid ir --forbid cli
+python "$deps" replay --require counter --require quint-odin --forbid vendor/raven/cli
+python "$deps" quint-odin --forbid ir --forbid vendor/raven/cli
 '''
