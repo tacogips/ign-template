@@ -6,9 +6,6 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 RAVEN = Path("vendor/raven")
 INITIAL_REVISION = "19636c27f9bd2b46968aaa96343ecbfe8efcdb2c"
-LINKS = (Path("ir"), Path("quint-odin"), *(
-    Path("lean-odin") / name for name in ("Audit.lean", "audit_axioms.py", "bindings.py", "runtime.c")
-))
 
 
 def git(*args, capture=False):
@@ -20,15 +17,6 @@ def git(*args, capture=False):
 
 
 def setup():
-    for link in LINKS:
-        path = ROOT / link
-        target = RAVEN / link if link.parent == Path(".") else Path("..") / RAVEN / link
-        if path.is_symlink():
-            if path.readlink() != target:
-                raise ValueError(f"{link} points outside the Raven submodule layout")
-        elif path.exists():
-            raise ValueError(f"{link} already exists; move the old Raven copy before setup")
-
     if not (ROOT / ".git").exists():
         git("init")
 
@@ -40,15 +28,6 @@ def setup():
         raise ValueError(f"{RAVEN} must be a Git submodule")
 
     git("submodule", "update", "--init", "--", str(RAVEN))
-    for link in LINKS:
-        path = ROOT / link
-        if path.is_symlink():
-            continue
-        target = RAVEN / link if link.parent == Path(".") else Path("..") / RAVEN / link
-        source = path.parent / target
-        if not source.exists():
-            raise ValueError(f"missing Raven submodule source {source}")
-        path.symlink_to(target, target_is_directory=source.is_dir())
 
 
 if __name__ == "__main__":

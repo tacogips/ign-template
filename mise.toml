@@ -2,6 +2,7 @@ min_version = "2026.8.3"
 
 [vars]
 project_tool_cache = "{{ config_root }}/.mise/cache"
+raven_test_revision = "2b50b167e45c360f27a203ec8fd33de72ce8ee74"
 
 [env]
 GOCACHE = "{{ vars.project_tool_cache }}/go-build"
@@ -102,9 +103,86 @@ for json in ./*/ign-template.json; do
 done
 '''
 
+[tasks.test]
+description = "Verify the Odin template and test generated checkouts"
+depends = ["verify:formal", "test-odin"]
+
+[tasks."raven:cli"]
+description = "Prepare the Raven CLI used to test Odin templates"
+run = '''
+set -eu
+if [ -n "${RAVEN_BIN:-}" ]; then
+    case "$RAVEN_BIN" in
+        /*) binary="$RAVEN_BIN" ;;
+        *) binary="$PWD/$RAVEN_BIN" ;;
+    esac
+    if [ -f "$binary" ] && [ -x "$binary" ] &&
+        help=$("$binary" --help 2>&1) &&
+        printf '%s\n' "$help" | grep -Eq '^[[:space:]]*raven verify[[:space:]].*--list'; then
+        exit 0
+    fi
+    echo 'RAVEN_BIN must point to an executable Raven with project verification (raven verify --list).' >&2
+    exit 1
+fi
+
+revision="{{ vars.raven_test_revision }}"
+cache="$PWD/.mise/cache/raven-cli/$revision"
+if [ -f "$cache/raven" ] && [ -x "$cache/raven" ]; then
+    exit 0
+fi
+
+mkdir -p "$cache"
+clone=$(mktemp -d "${TMPDIR:-/tmp}/ign-raven-cli.XXXXXXXX")
+staging=
+trap 'rm -rf -- "$clone"; if [ -n "$staging" ]; then rm -rf -- "$staging"; fi' EXIT
+# Stage on the cache filesystem so publishing the executable is atomic.
+staging=$(mktemp -d "$cache/.build.XXXXXXXX")
+git clone --quiet --no-checkout -- "${RAVEN_TEST_SOURCE:-https://github.com/tacogips/raven.git}" "$clone"
+git -C "$clone" checkout --quiet --detach "$revision"
+odin check "$clone/cli" -vet
+odin build "$clone/cli" -o:none "-out:$staging/raven"
+mv -f -- "$staging/raven" "$cache/raven"
+'''
+
+[tasks."verify:formal"]
+description = "Generate a temporary Odin project and run its formal verification"
+depends = ["raven:cli"]
+run = '''
+set -eu
+RAVEN_BIN="${RAVEN_BIN:-$PWD/.mise/cache/raven-cli/{{ vars.raven_test_revision }}/raven}"
+case "$RAVEN_BIN" in
+    /*) ;;
+    *) RAVEN_BIN="$PWD/$RAVEN_BIN" ;;
+esac
+export RAVEN_BIN
+scratch=$(mktemp -d "${TMPDIR:-/tmp}/ign-odin-formal.XXXXXXXX")
+project="$scratch/project"
+ign checkout "$PWD/odin-v1" "$project" --var PROJECT_NAME=fixture --var GITHUB_REPOSITORY=user/repo --var HOMEBREW_TAP=user/tap
+cd "$project"
+export MISE_TRUSTED_CONFIG_PATHS="$project" RAVEN_BUILD_ROOT="$scratch/builds"
+if mise run --jobs 2 verify:formal; then
+    cd "$scratch/.."
+    rm -r -- "$scratch"
+else
+    result=$?
+    echo "Formal verification logs are in $scratch/builds" >&2
+    exit "$result"
+fi
+'''
+
 [tasks.test-odin]
 description = "Generate projects from odin-v1 and test them"
-run = "python -B -m unittest tests.test_odin_generated"
+depends = ["raven:cli"]
+run = '''
+set -eu
+RAVEN_BIN="${RAVEN_BIN:-$PWD/.mise/cache/raven-cli/{{ vars.raven_test_revision }}/raven}"
+case "$RAVEN_BIN" in
+    /*) ;;
+    *) RAVEN_BIN="$PWD/$RAVEN_BIN" ;;
+esac
+export RAVEN_BIN
+python -B -m unittest tests.test_odin_generated
+'''
 
 [tasks.install-git-hooks]
 description = "Install mise tools and the repository pre-commit hook"

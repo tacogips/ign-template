@@ -11,13 +11,27 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 DEPS = Path(".agents/skills/odin-package-design/scripts/deps.py")
-RESOLVER = Path("vendor/raven/cli/build_paths.py")
 ODIN_PATHS = Path("scripts/odin_paths.py")
 
 
 class GeneratedRavenTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        binary = os.environ.get("RAVEN_BIN") or shutil.which("raven")
+        help_result = None
+        if binary:
+            binary = Path(binary).resolve()
+            try:
+                help_result = subprocess.run([binary, "--help"], capture_output=True, text=True, errors="replace")
+            except OSError:
+                pass
+        if (help_result is None or help_result.returncode != 0
+                or not any(line.lstrip().startswith("raven verify ") and "--list" in line
+                           for line in (help_result.stdout + "\n" + help_result.stderr).splitlines())):
+            raise RuntimeError(
+                "Run mise run test-odin or set RAVEN_BIN to a Raven with project verification (raven verify --list)"
+            )
+
         tmp = tempfile.TemporaryDirectory(prefix="odin fixture ")
         cls.addClassCleanup(tmp.cleanup)
         cls.base = Path(tmp.name).resolve()
@@ -42,7 +56,7 @@ class GeneratedRavenTest(unittest.TestCase):
             cls.env.pop(name, None)
         upstream = "https://github.com/tacogips/raven.git"
         mirror = cls.base / "raven.git"
-        subprocess.run(["git", "clone", "--quiet", "--bare", upstream, str(mirror)],
+        subprocess.run(["git", "clone", "--quiet", "--bare", os.environ.get("RAVEN_TEST_SOURCE", upstream), str(mirror)],
                        env=cls.env, check=True)
         count = int(cls.env.get("GIT_CONFIG_COUNT", "0"))
         cls.env.update({
@@ -52,10 +66,8 @@ class GeneratedRavenTest(unittest.TestCase):
             f"GIT_CONFIG_KEY_{count + 1}": "protocol.file.allow",
             f"GIT_CONFIG_VALUE_{count + 1}": "always",
         })
-        initial = cls.generate("native")
         cls.raven = cls.tools / "raven"
-        subprocess.run([cls.compiler, "build", "vendor/raven/cli", f"-out:{cls.raven}"],
-                       cwd=initial, env=cls.env, check=True)
+        shutil.copy2(binary, cls.raven)
 
     @classmethod
     def generate(cls, name):
@@ -78,8 +90,12 @@ class GeneratedRavenTest(unittest.TestCase):
         revision = self.invoke(project, "git", "-C", "vendor/raven", "rev-parse", "HEAD").stdout.strip()
         self.assertEqual(stage, f"160000 {revision} 0\tvendor/raven\n")
         self.invoke(project, "git", "check-ignore", "vendor/unrelated.odin")
-        self.assertEqual((project / "ir").readlink(), Path("vendor/raven/ir"))
-        self.assertEqual((project / "quint-odin").readlink(), Path("vendor/raven/quint-odin"))
+        self.assertFalse((project / "ir").exists())
+        self.assertFalse((project / "quint-odin").exists())
+        self.invoke(project, self.raven, "init")
+        self.assertTrue((project / "quint-odin/.raven-support").is_file())
+        self.assertFalse((project / "quint-odin").is_symlink())
+        self.invoke(project, self.raven, "init", "--check")
 
     def invoke(self, project, *command, env=None, status=0):
         result = subprocess.run(command, cwd=project, env=self.env if env is None else env,
@@ -95,9 +111,8 @@ class GeneratedRavenTest(unittest.TestCase):
         return parent / f"same-{digest[:length]}"
 
     def assert_home(self, project, expected, env=None):
-        for result in (self.python(project, RESOLVER, "--project", ".", "--print-home", env=env),
-                       self.invoke(project, self.raven, "home", env=env)):
-            self.assertEqual(result.stdout.removesuffix("\n"), str(expected))
+        result = self.invoke(project, self.raven, "home", "--project", ".", env=env)
+        self.assertEqual(result.stdout.removesuffix("\n"), str(expected))
 
     def assert_compiles(self, project, work, env=None):
         wrappers = project.parent / "recording-compiler"
@@ -213,7 +228,7 @@ class GeneratedRavenTest(unittest.TestCase):
         self.assertIn(f"]({skill})", agent)
         self.assertIn("mise run verify:packages", agent)
         self.assertIn("mise run verify:packages", (project / skill).read_text())
-        self.assertIn("--print-home", agent)
+        self.assertIn("raven home --project .", agent)
         apalache = project / "_apalache-out"
         apalache.symlink_to("missing")
         original = (apalache.lstat().st_ino, os.readlink(apalache))
@@ -420,32 +435,37 @@ printf '%s\\n' "$TMPDIR" > "$output/trace"
                 if kind == "blocked":
                     self.assertFalse(os.path.lexists(active))
 
-    def test_vendor_resolver_isolated_and_preserves_trailing_space(self):
+    def fake_raven(self, project, expected, reported=None):
+        bin_dir = project / "bin"
+        bin_dir.mkdir()
+        executable = bin_dir / "raven"
+        executable.write_text(
+            '#!/bin/sh\n'
+            'set -eu\n'
+            f'expected={shlex.quote(str(expected))}\n'
+            f'reported={shlex.quote(str(reported or expected))}\n'
+            'case "$*" in\n'
+            '  "builds path --project $PWD") printf "%s\\n" "$expected" ;;\n'
+            '  "home --project $PWD") printf "%s\\n" "$reported" ;;\n'
+            '  "builds prepare --project $PWD")\n'
+            '    if [ ! -L .raven ]; then ln -s "$expected" .raven; fi ;;\n'
+            '  *) exit 77 ;;\n'
+            'esac\n'
+        )
+        executable.chmod(0o755)
+        return bin_dir
+
+    def test_project_raven_is_selected_and_preserves_trailing_space(self):
         project = self.base / "resolver-selection"
-        project.mkdir()
-        (project / "missing").mkdir()
+        (project / "counter").mkdir(parents=True)
         home = project / "managed home "
         home.mkdir()
-        vendor = project / "vendor/raven/cli"
-        vendor.mkdir(parents=True)
-        own = project / "cli"
-        own.mkdir()
-        (own / "build_paths.py").write_text("raise SystemExit(77)\n")
-        (vendor / "build_paths.py").write_text(
-            "import pathlib, sys\n"
-            "assert sys.flags.isolated\n"
-            f"home = pathlib.Path({str(home)!r})\n"
-            "if '--print-path' in sys.argv or '--print-home' in sys.argv:\n"
-            "    print(home)\n"
-            "else:\n"
-            "    active = pathlib.Path('.raven')\n"
-            "    if not active.exists(): active.symlink_to(home, target_is_directory=True)\n"
-        )
-        shutil.copyfile(ROOT / "odin-v1/counter/counter.odin", project / "missing/counter.odin")
+        self.fake_raven(project, home)
+        shutil.copyfile(ROOT / "odin-v1/counter/counter.odin", project / "counter/counter.odin")
         for _ in range(2):
-            result = self.python(project, ROOT / "odin-v1" / DEPS, "missing")
-            self.assertIn("missing", result.stdout.splitlines())
-        self.assertTrue((project / ".raven").is_symlink(), result.stderr)
+            result = self.python(project, ROOT / "odin-v1" / DEPS, "counter")
+            self.assertIn("counter", result.stdout.splitlines())
+        self.assertTrue((project / ".raven").is_symlink())
         self.assertEqual((project / ".raven").resolve(), home)
 
     def test_declared_missing_raven_submodule_fails_closed(self):
@@ -456,7 +476,7 @@ printf '%s\\n' "$TMPDIR" > "$output/trace"
             '[submodule "other-name"]\n    path = third_party/raven\n'
             '    url = https://github.com/tacogips/raven.git\n')
         (project / "cli").mkdir()
-        (project / "cli/build_paths.py").write_text("raise SystemExit(77)\n")
+        (project / "cli/main.odin").touch()
         wrappers = project / "bin"
         wrappers.mkdir()
         compiler = wrappers / "odin"
@@ -520,17 +540,8 @@ printf '%s\\n' "$TMPDIR" > "$output/trace"
         resolver.mkdir(parents=True)
         home = project / "managed"
         home.mkdir()
-        (resolver / "build_paths.py").write_text(
-            "import pathlib, sys\n"
-            "assert sys.flags.isolated\n"
-            f"home = pathlib.Path({str(home)!r})\n"
-            "if '--print-path' in sys.argv or '--print-home' in sys.argv:\n"
-            "    print(home)\n"
-            "else:\n"
-            "    pathlib.Path('.raven').symlink_to(home, target_is_directory=True)\n"
-        )
-        (project / "cli").mkdir()
-        (project / "cli/build_paths.py").write_text("raise SystemExit(77)\n")
+        (resolver / "main.odin").touch()
+        self.fake_raven(project, home)
         result = self.python(project, ROOT / "odin-v1" / DEPS, "counter")
         self.assertIn("counter", result.stdout.splitlines())
         self.assertEqual((project / ".raven").resolve(strict=True), home)
@@ -544,12 +555,7 @@ printf '%s\\n' "$TMPDIR" > "$output/trace"
         expected.mkdir()
         wrong.mkdir()
         (project / ".raven").symlink_to(expected)
-        (project / "cli/build_paths.py").write_text(
-            "import sys\n"
-            f"print({str(wrong)!r} if '--print-home' in sys.argv else {str(expected)!r})\n"
-        )
-        wrappers = project / "bin"
-        wrappers.mkdir()
+        wrappers = self.fake_raven(project, expected, wrong)
         compiler = wrappers / "odin"
         log = project / "compiler.log"
         compiler.write_text('#!/bin/sh\nprintf called > "$COMPILER_LOG"\nexit 99\n')
@@ -567,7 +573,8 @@ printf '%s\\n' "$TMPDIR" > "$output/trace"
         package = project / "counter"
         package.mkdir(parents=True)
         shutil.copyfile(ROOT / "odin-v1/counter/counter.odin", package / "counter.odin")
-        result = self.python(project, ROOT / "odin-v1" / DEPS, "counter")
+        env = dict(self.env, PATH=os.pathsep.join([str(Path(self.compiler).parent), "/usr/bin", "/bin"]))
+        result = self.python(project, ROOT / "odin-v1" / DEPS, "counter", env=env)
         self.assertIn("counter", result.stdout.splitlines())
         active = project / ".raven"
         self.assertTrue(active.is_dir())

@@ -8,7 +8,8 @@ description: Locate Raven verification outputs and create isolated run directori
 Run from the target checkout root. Use its pinned Raven executable when
 available. Substitute `.raven/raven` or `bin/raven` for `raven` below if
 the project builds a local CLI. Follow the project's bootstrap task first.
-A standalone installation can use `raven builds prepare` before writing.
+`raven builds prepare` works after installing the first binary outside `.raven`.
+Use `raven init` to publish the replay imports in a new project.
 
 ## Disposable verification artifacts
 

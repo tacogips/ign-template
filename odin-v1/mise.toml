@@ -29,7 +29,7 @@ windows-x64 = { asset_pattern = "lean-*-windows.tar.zst" }
 
 [env]
 _.path = ["./bin"]
-# Select only the Lean executable while Raven is pinned to the initial revision.
+# Select the mise-managed Lean executable without changing PATH.
 RAVEN_TOOL_LEAN = { value = """{% if env.RAVEN_TOOL_LEAN %}{{ env.RAVEN_TOOL_LEAN }}{% else %}{{ tools["github:leanprover/lean4"].path }}/bin/lean{% if os() == "windows" %}.exe{% endif %}{% endif %}""", tools = true }
 
 [tasks.odin]
@@ -38,94 +38,105 @@ raw_args = true
 run = "python scripts/odin-build.py"
 
 [tasks.build]
-depends = ["build:cli"]
-run = "bin/raven-lean build"
+depends = ["raven:init"]
+run = "bin/raven lean build"
 
 [tasks.run]
-depends = ["build:cli"]
-run = "bin/raven-lean run"
+depends = ["raven:init"]
+run = "bin/raven lean run"
 
 [tasks.verify]
-depends = ["build:cli"]
-run = "bin/raven verify"
+depends = ["verify:formal"]
+
+[tasks."verify:formal"]
+description = "Verify the project's models, Lean proofs, generated bindings and replays"
+depends = ["raven:init"]
+run = "bin/raven verify --jobs 2"
 
 [tasks.test]
-depends = ["verify:packages", "verify:safety", "build:cli"]
+depends = ["verify:formal", "verify:packages", "verify:safety"]
 run = [
-  "bin/raven verify",
+  "bin/raven lean run",
   "python tests/build_paths.py",
   "python tests/test_harness_timeout.py",
   "python tests/negative.py",
-  "bin/raven-ir extract-quint examples/gate_controller -o .raven/gate.qnt",
-  "bin/raven-quint check .raven/gate.qnt",
-  "bin/raven-ir extract-lean examples/gate_controller -o .raven/Gate.lean",
-  "bin/raven-lean olean .raven/Gate.lean",
-  "bin/raven-ir extract-quint --fragment=advanced examples/fixed_arrays -o .raven/grid.qnt",
-  "bin/raven-quint check .raven/grid.qnt",
-  "bin/raven-ir extract-lean --fragment=advanced examples/fixed_arrays -o .raven/Grid.lean",
-  "bin/raven-lean olean .raven/Grid.lean",
+  "bin/raven ir extract-quint examples/gate_controller -o .raven/gate.qnt",
+  "bin/raven quint check .raven/gate.qnt",
+  "bin/raven ir extract-lean examples/gate_controller -o .raven/Gate.lean",
+  "bin/raven lean olean .raven/Gate.lean",
+  "bin/raven ir extract-quint --fragment=advanced examples/fixed_arrays -o .raven/grid.qnt",
+  "bin/raven quint check .raven/grid.qnt",
+  "bin/raven ir extract-lean --fragment=advanced examples/fixed_arrays -o .raven/Grid.lean",
+  "bin/raven lean olean .raven/Grid.lean",
 ]
 
 [tasks."test:itf"]
-depends = ["build:cli"]
+depends = ["raven:init", "raven:checkout"]
 description = "Stage 2: strict ITF decoder, unit tests and real Quint traces"
 run = "python tests/stage2_itf.py"
 
 [tasks."test:quint"]
-depends = ["build:cli"]
+depends = ["raven:init"]
 description = "Stage 3: codegen, typed drivers, mutants and shrinking"
 run = "python tests/stage3_quint_connect.py"
 
 [tasks.prove]
-depends = ["build:cli"]
-run = "bin/raven-lean prove"
+depends = ["raven:init"]
+run = "bin/raven verify proofs"
 
 [tasks.replay]
-depends = ["build:cli"]
-run = "bin/raven-quint test"
+depends = ["raven:init"]
+run = "bin/raven verify replay"
 
 [tasks.model]
-depends = ["build:cli"]
-run = "bin/raven-quint verify specs/counter.qnt --backend tlc --invariant safe"
+depends = ["raven:init"]
+run = "bin/raven verify specs/counter.qnt"
 
 [tasks."verify:lean"]
-depends = ["build:cli"]
+depends = ["raven:init"]
 description = "Check the verified core or a standalone Lean proof"
 usage = 'arg "[file]" help="Lean proof file" default="proofs/Verified.lean"'
-run = 'bin/raven-lean prove "$usage_file"'
+run = 'bin/raven lean prove "$usage_file"'
 
 [tasks."raven:checkout"]
 description = "Initialize the pinned Raven Git submodule"
 run = "python -B scripts/raven-setup.py"
 
 [tasks."builds:prepare"]
-depends = ["raven:checkout"]
+depends = ["build:cli"]
 description = "Link Raven and Apalache scratch directories to per-checkout storage"
-run = "python -IB vendor/raven/cli/build_paths.py --project ."
+run = "bin/raven builds prepare --project ."
 
 [tasks."builds:migrate"]
-depends = ["raven:checkout"]
+depends = ["build:cli"]
 description = "Move existing local scratch directories to per-checkout storage while idle"
-run = "python -IB vendor/raven/cli/build_paths.py --project . --migrate"
+run = "bin/raven builds migrate --project ."
 
 [tasks."build:cli"]
+description = "Install a project-capable Raven in bin, before preparing output"
+run = """
+set -eu
+raven_binary=${RAVEN_BIN:-raven}
+if ! "$raven_binary" --help | grep -q 'raven verify .*--list'; then
+  echo 'Install Raven at revision 2b50b16 or newer and set RAVEN_BIN to its absolute path.' >&2
+  exit 1
+fi
+"$raven_binary" install bin
+"""
+
+[tasks."raven:init"]
+description = "Publish the Odin import package from Raven"
 depends = ["builds:prepare"]
-description = "Build Raven from the pinned Git submodule"
-sources = ["vendor/raven/cli/*", "vendor/raven/ir/args/*.odin", "vendor/raven/.git", "scripts/raven-setup.py"]
-outputs = ["bin/raven", "bin/raven-ir", "bin/raven-lean", "bin/raven-quint"]
-run = [
-  "odin build vendor/raven/cli -o:none -out:.raven/raven-boot",
-  ".raven/raven-boot install bin",
-]
+run = "bin/raven init"
 
 [tasks."build:ir"]
 description = "Build the IR worker .raven/raven-ir when ir/ changed (content fingerprint)"
-depends = ["build:cli"]
+depends = ["raven:init"]
 run = "bin/raven ir build-worker"
 
 [tasks."verify:safety"]
 description = "Find unsafe thread, defer and memory patterns and test the safe examples"
-depends = ["builds:prepare"]
+depends = ["raven:init"]
 run = '''
 set -eu
 safety=.agents/odin-safety
@@ -136,13 +147,13 @@ python -B scripts/odin-build.py test "$safety/examples" -vet -vet-nil-deref -vet
 '''
 
 [tasks."verify:packages"]
-depends = ["builds:prepare"]
+depends = ["raven:init", "raven:checkout"]
 run = '''
 set -eu
 deps=.agents/skills/odin-package-design/scripts/deps.py
 python -B .agents/skills/odin-package-design/scripts/darwin_imports.py .
-python "$deps" ir/kernel --forbid vendor/raven/cli --forbid quint-odin
-python "$deps" ir --attribute raven_checked --attribute raven_wrap --require ir/kernel
+python "$deps" vendor/raven/ir/kernel --forbid vendor/raven/cli --forbid quint-odin
+python "$deps" vendor/raven/ir --attribute raven_checked --attribute raven_wrap --require vendor/raven/ir/kernel
 python "$deps" replay --require counter --require quint-odin --forbid vendor/raven/cli
-python "$deps" quint-odin --forbid ir --forbid vendor/raven/cli
+python "$deps" quint-odin --forbid vendor/raven/ir --forbid vendor/raven/cli
 '''

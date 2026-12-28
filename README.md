@@ -64,9 +64,10 @@ ign checkout github.com/tacogips/ign-template/swift-v1 --dry-run
 ign checkout github.com/tacogips/ign-template/tauri-v1 --dry-run
 ```
 
-For each generated Odin project, run `mise run raven:checkout` to install the
-pinned `vendor/raven` Git submodule. The `build:cli` task also initializes it
-automatically. Include the gitlink and `.gitmodules` in the project commit.
+For a generated Odin project, install Raven with project verification
+(revision `2b50b16` or newer) and run `mise run raven:init`. Use
+`mise run verify:formal` to check proofs, models, bindings and replays.
+See the [Odin template README](odin-v1/README.md) for bootstrap and testing.
 
 ## Lean 4 Verification
 
@@ -110,6 +111,7 @@ local `ign` command and tests the generated helper with a simulated `xcodebuild`
 No Apple account or signing credentials are needed for this test.
 
 To test the generated Odin projects, run `mise run test-odin`.
+`mise run test` builds the tested Raven revision into the ignored `.mise/cache` unless you set `RAVEN_BIN`.
 
 ## Development Environment
 

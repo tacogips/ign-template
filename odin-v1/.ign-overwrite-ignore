@@ -9,3 +9,4 @@ tests/
 mise.toml
 .github/
 .gitignore
+raven.json

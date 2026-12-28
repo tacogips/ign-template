@@ -3,27 +3,42 @@
 Proof-driven Odin starter for macOS with Xcode command line tools and mise.
 Run from the project root. Review the configuration before trusting it.
 
-```text
+Install a Raven binary with project verification (revision `2b50b16` or newer)
+before setting up the project. Put it on PATH, or set `RAVEN_BIN` to its absolute
+path. To build it yourself, use a separate checkout of
+[Raven](https://github.com/tacogips/raven/tree/2b50b16). Run `odin check cli -vet`
+and `odin build cli -o:none -out:/path/to/bin/raven` there with the pinned Odin
+toolchain. Choose an output outside `.raven`.
+
+```sh
 mise trust
 mise install
-mise run raven:checkout
-mise run build:cli
+mise run raven:init
 mise run test
+mise exec -- raven verify --list
 ```
 
-On a newly generated project, `mise run raven:checkout` registers and fetches
-the pinned `tacogips/raven` submodule at `vendor/raven`. Commit `.gitmodules`
-and the `vendor/raven` gitlink with your project. Subsequent clones can use
-`git submodule update --init`. The build task also initializes the submodule.
+The setup task installs the binary in the ignored `bin/` directory, runs
+`raven builds prepare`, then runs `raven init` to publish the Odin replay
+package. The test task initializes the template's existing source submodule
+for native dependency checks. Commit the gitlink and `.gitmodules` when
+publishing a generated project's Git repository. The source pin predates
+project verification. The project uses the installed Raven for formal work.
 
-The first model check downloads Apalache and TLC through Quint. Use
-`mise run verify` for model checking, replay and native proof integration.
-`mise run test` also checks failure handling. The native Raven commands under ignored bin/ are on the
-mise PATH. Prefix commands with `mise exec --` outside an activated shell.
+After setup, `bin/raven` is first on the mise PATH. To upgrade it, run
+`RAVEN_BIN=/path/to/new/raven mise run build:cli`. Without that override,
+`build:cli` reinstalls the current binary.
+
+Run `mise exec -- raven verify` for formal verification. The inventory shows
+the Lean proofs, binding and adapter freshness, Quint model checks and Odin
+replays. Set discovery exceptions in `raven.json`. The first TLC check may
+download its backend. `mise run test` also runs the native Lean export oracle,
+IR extraction smoke checks and failure controls. `mise run test:itf` and
+`mise run test:quint` exercise the decoder and typed mutation controls.
 
 ## Build output
 
-`mise run build:cli` and tasks that depend on it prepare two local links.
+`raven builds prepare` prepares two local links.
 `.raven` points to `~/.builds/raven/<directory>-<hash>/` and
 `_apalache-out` points to its `_apalache-out` subdirectory. The hash is
 the first 16 hex digits of SHA-256 of the canonical checkout path. Same-name
@@ -49,8 +64,7 @@ A dangling link or file fails the lookup. Before changing HOME, follow the guard
 [AGENTS.md](AGENTS.md#temporary-files).
 Use `raven builds path` to inspect the configured migration destination,
 `raven builds prepare` to create links and `raven builds migrate` to move
-existing outputs while idle. The native CLI embeds the same setup script
-used by mise and invokes it with isolated Python 3.11+ on first use.
+existing outputs while idle.
 
 With an explicit build directory, a local output directory or a mismatched
 link stops preparation before any verification command writes to it. Use
@@ -117,17 +131,17 @@ Start with a pure Odin package or an explicit state transition. Use the
 compiler check and inspect the reported arithmetic obligations.
 
 ```text
-raven-ir check examples/gate_controller
-raven-ir obligations examples/gate_controller
-raven-ir extract-quint examples/gate_controller -o .raven/gate.qnt
-raven-quint check .raven/gate.qnt
-raven-ir extract-lean examples/gate_controller -o .raven/Gate.lean
-raven-lean olean .raven/Gate.lean
+raven ir check examples/gate_controller
+raven ir obligations examples/gate_controller
+raven ir extract-quint examples/gate_controller -o .raven/gate.qnt
+raven quint check .raven/gate.qnt
+raven ir extract-lean examples/gate_controller -o .raven/Gate.lean
+raven lean olean .raven/Gate.lean
 ```
 
 The extraction is restricted to the supported verification fragment. Keep
 independent Quint invariants and Lean proofs in separate files. Use
-`raven-ir check-quint SOURCE OUTPUT` and `raven-ir check-lean SOURCE OUTPUT`
+`raven ir check-quint SOURCE OUTPUT` and `raven ir check-lean SOURCE OUTPUT`
 to detect stale generated models. Typechecking generated definitions alone
 does not establish a property of your implementation.
 
@@ -138,30 +152,30 @@ instances and restricted mutable borrows. Try the grid example with
 checked indexing and arithmetic.
 
 ```text
-raven-ir check --fragment=advanced examples/fixed_arrays
-raven-ir extract-quint --fragment=advanced examples/fixed_arrays -o .raven/grid.qnt
-raven-quint check .raven/grid.qnt
-raven-ir extract-lean --fragment=advanced examples/fixed_arrays -o .raven/Grid.lean
-raven-lean olean .raven/Grid.lean
+raven ir check --fragment=advanced examples/fixed_arrays
+raven ir extract-quint --fragment=advanced examples/fixed_arrays -o .raven/grid.qnt
+raven quint check .raven/grid.qnt
+raven ir extract-lean --fragment=advanced examples/fixed_arrays -o .raven/Grid.lean
+raven lean olean .raven/Grid.lean
 ```
 
 Quint requires finite bounds for loops and recursion. Check
-`raven-ir bounds --fragment=advanced PACKAGE` and supply
+`raven ir bounds --fragment=advanced PACKAGE` and supply
 `--quint-bound PROC=K` where needed. Treat a bound failure as a distinct
 outcome and prove the bound separately if the application requires it.
 
 ## Quint to Odin
 
 ```text
-raven-quint check specs/counter.qnt
-raven-quint verify specs/counter.qnt --backend tlc --invariant safe
-raven-quint simulate specs/counter.qnt safe 10 30 42
-raven-quint test specs/counter.qnt safe 10 30 42
+raven quint check specs/counter.qnt
+raven quint verify specs/counter.qnt --backend tlc --invariant safe
+raven quint simulate specs/counter.qnt safe 10 30 42
+raven quint test specs/counter.qnt safe 10 30 42
 ```
 
 The last three arguments select trace count, step bound and seed. Each run
-prints a fresh directory. Use `raven-quint replay PATH.itf.json` to repeat a
-trace or `raven-quint shrink PATH.itf.json NEW.itf.json` to save the shortest
+prints a fresh directory. Use `raven quint replay PATH.itf.json` to repeat a
+trace or `raven quint shrink PATH.itf.json NEW.itf.json` to save the shortest
 failing prefix of a deterministic step mismatch. The original stays intact.
 
 The counter saturates at ten and resets to zero. In replay/main.odin, register
@@ -176,10 +190,10 @@ Replay checks only the sampled executions of the implementation.
 ## Lean to Odin
 
 ```text
-raven-lean prove proofs/Verified.lean
-raven-lean bindings
-raven-lean build
-raven-lean run
+raven lean prove proofs/Verified.lean
+raven lean bindings --all
+raven lean build
+raven lean run
 ```
 
 The example proves an upper bound and preservation below the limit for UInt32
@@ -191,4 +205,4 @@ Lean module. The local executable uses the project library and pinned Lean
 runtime. Rebuild after moving the checkout. The proof covers the Lean function.
 The host, compiler, FFI and memory management remain trusted.
 
-Use `raven quint` and `raven lean` as aliases, or `raven verify` to run both.
+Regenerate typed replay adapters with `raven quint codegen --all` after editing a model schema.

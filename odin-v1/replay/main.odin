@@ -1,11 +1,14 @@
 #+feature dynamic-literals
 package main
 
+// Replays specs/counter.qnt against the production counter transitions.
+
 import "core:fmt"
 import "core:os"
 import q "../quint-odin"
 import "../counter"
 
+// lifetime: the state belongs to main and is borrowed by replay for this callback.
 add :: proc(p: ^counter.State, row: q.Row) -> bool {
     n, ok := q.integer(row["amount"])
     if !ok || n < 1 || n > 5 { return false }
@@ -13,6 +16,7 @@ add :: proc(p: ^counter.State, row: q.Row) -> bool {
     return true
 }
 
+// lifetime: the state belongs to main and is borrowed by replay for this callback.
 reset :: proc(p: ^counter.State, row: q.Row) -> bool {
     n, ok := q.integer(row["amount"])
     if !ok || n != 0 { return false }
@@ -20,6 +24,7 @@ reset :: proc(p: ^counter.State, row: q.Row) -> bool {
     return true
 }
 
+// lifetime: the state belongs to main and is read only during this callback.
 matches :: proc(p: ^counter.State, row: q.Row) -> bool {
     expected, ok := q.integer(row["value"])
     actual := p.value

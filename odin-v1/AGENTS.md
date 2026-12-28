@@ -3,6 +3,9 @@
 Use the odin-coding skill for package changes, raven-quint for state machines
 and raven-lean for verified algorithms. Work from a reviewed invariant or theorem,
 implement the smallest change that satisfies it, then run `mise run test`.
+Use `raven verify --list` to review discovery and `raven verify` to check the project.
+Use a Raven with project verification (2b50b16 or newer) and run `mise run raven:init`
+before checking packages in a fresh checkout.
 Keep generated traces and binaries under .raven. Check in a minimized failing
 trace under tests when it becomes a regression test.
 
@@ -26,16 +29,16 @@ when replacing the sample packages with your own.
 Run this sequence before changing HOME or writing output:
 
 ```sh
-expected=$(python -IB vendor/raven/cli/build_paths.py --project . --print-path) || exit $?
+expected=$(raven builds path --project .) || exit $?
 if [ -L "$expected" ]; then echo "Invalid configured Raven destination" >&2; exit 1; fi
 if [ -e .raven ] || [ -L .raven ]; then
-  active=$(python -IB vendor/raven/cli/build_paths.py --project . --print-home) || exit $?
+  active=$(raven home --project .) || exit $?
   if [ ! -L .raven ] || [ ! -d .raven ] || [ "$active" != "$expected" ]; then
     echo "Invalid Raven placement" >&2; exit 1
   fi
 fi
-python -IB vendor/raven/cli/build_paths.py --project . || exit $?
-output=$(python -IB vendor/raven/cli/build_paths.py --project . --print-home) || exit $?
+raven builds prepare --project . || exit $?
+output=$(raven home --project .) || exit $?
 if [ -L "$expected" ] || [ ! -L .raven ] || [ ! -d .raven ] || [ "$output" != "$expected" ]; then
   echo "Invalid Raven placement" >&2; exit 1
 fi

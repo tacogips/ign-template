@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "models": {
+    "specs/counter.qnt": [
+      {"samples": 10, "traces": 10, "steps": 30, "seed": 42, "verify": ["--backend", "tlc"]},
+      {"samples": 30, "traces": 30, "steps": 20, "seed": 7}
+    ],
+    "specs/itf_showcase.qnt": {"step": "step_", "invariant": "bounded", "samples": 8, "traces": 8, "steps": 5, "seed": 11},
+    "specs/kv_lease.qnt": {"samples": 60, "traces": 60, "steps": 14, "seed": 7, "verify": ["--backend", "tlc"]}
+  },
+  "replays": {
+    "tests/itf": {"models": ["specs/itf_showcase.qnt"]}
+  },
+  "traces": {
+    "tests/regression/counter_cap_mutant.itf.json": "examples/counter_declarative"
+  },
+  "skip": {
+    "tests/codegen_negative": "The typed codegen rejection cases are exercised by mise run test:quint.",
+    "tests/regression/gate_arming_overflow.itf.json": "Upstream gate-controller mutant fixture. The template has no gate-controller replay.",
+    "tests/regression/gate_no_fault_latch.itf.json": "Upstream gate-controller mutant fixture. The template has no gate-controller replay.",
+    "tests/regression/gate_open_above_threshold.itf.json": "Upstream gate-controller mutant fixture. The template has no gate-controller replay.",
+    "tests/regression/rate_limiter_lean_mutant.itf.json": "Upstream rate-limiter mutant fixture. The template has no rate-limiter replay.",
+    "tests/regression/rate_limiter_odin_mutant.itf.json": "Upstream rate-limiter mutant fixture. The template has no rate-limiter replay.",
+    "tests/regression/rate_limiter_quint_mutant.itf.json": "Upstream rate-limiter mutant fixture. The template has no rate-limiter replay."
+  }
+}
