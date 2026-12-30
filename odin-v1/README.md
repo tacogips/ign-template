@@ -3,10 +3,10 @@
 Proof-driven Odin starter for macOS with Xcode command line tools and mise.
 Run from the project root. Review the configuration before trusting it.
 
-Install a Raven binary with Veil support (revision `a3db4be` or newer)
+Install a Raven binary with Veil support (revision `ebbf1cc` or newer)
 before setting up the project. Put it on PATH, or set `RAVEN_BIN` to its absolute
 path. To build it yourself, use a separate checkout of
-[Raven](https://github.com/tacogips/raven/tree/a3db4be). Run `odin check cli -vet`
+[Raven](https://github.com/tacogips/raven/tree/ebbf1cc). Run `odin check cli -vet`
 and `odin build cli -o:none -out:/path/to/bin/raven` there with the pinned Odin
 toolchain. Choose an output outside `.raven`.
 

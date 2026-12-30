@@ -5,7 +5,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 RAVEN = Path("vendor/raven")
-INITIAL_REVISION = "a3db4beaa2dcd3fdd54d59cdf57e7f9f8978e055"
+INITIAL_REVISION = "ebbf1cca6eb6413082b83d60528231870ff8736f"
 
 
 def git(*args, capture=False):
