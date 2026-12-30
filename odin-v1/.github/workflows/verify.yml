@@ -11,7 +11,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: tacogips/raven
-          ref: ebbf1cca6eb6413082b83d60528231870ff8736f
+          ref: a88f0ca448f24eeebbd999dc8bfed61ff94c4952
           path: bin/raven-source
           persist-credentials: false
       - name: Build the Raven CLI

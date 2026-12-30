@@ -2,7 +2,7 @@ min_version = "2026.8.3"
 
 [vars]
 project_tool_cache = "{{ config_root }}/.mise/cache"
-raven_test_revision = "ebbf1cca6eb6413082b83d60528231870ff8736f"
+raven_test_revision = "a88f0ca448f24eeebbd999dc8bfed61ff94c4952"
 
 [env]
 GOCACHE = "{{ vars.project_tool_cache }}/go-build"

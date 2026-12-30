@@ -4,7 +4,7 @@ Use the odin-coding skill for package changes, raven-quint for state machines
 and raven-lean for verified algorithms. Work from a reviewed invariant or theorem
 and implement the smallest change that satisfies it. Verify in the stages below.
 Use `raven verify --list` to review discovery and `raven verify` to check the project.
-Use a Raven with project verification (ebbf1cc or newer) and run `mise run raven:init`
+Use a Raven with project verification (a88f0ca or newer) and run `mise run raven:init`
 before checking packages in a fresh checkout.
 Keep generated traces and binaries under .raven. Check in a minimized failing
 trace under tests when it becomes a regression test.
