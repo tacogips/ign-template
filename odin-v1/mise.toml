@@ -1,7 +1,6 @@
 [tools]
 python = "3.13.18"
 odin = "dev-2026-12"
-java = "temurin-21.0.13.1+2.0.LTS"
 
 [tools."github:quint-co/quint"]
 version = "0.35.0"
@@ -117,8 +116,8 @@ description = "Install a project-capable Raven in bin, before preparing output"
 run = """
 set -eu
 raven_binary=${RAVEN_BIN:-raven}
-if ! "$raven_binary" --help | grep -q 'raven verify .*--list'; then
-  echo 'Install Raven at revision 2b50b16 or newer and set RAVEN_BIN to its absolute path.' >&2
+if ! "$raven_binary" veil --help 2>&1 | grep -q 'raven veil install'; then
+  echo 'Install Raven at revision a3db4be or newer and set RAVEN_BIN to its absolute path.' >&2
   exit 1
 fi
 "$raven_binary" install bin

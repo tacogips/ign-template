@@ -3,10 +3,10 @@
 Proof-driven Odin starter for macOS with Xcode command line tools and mise.
 Run from the project root. Review the configuration before trusting it.
 
-Install a Raven binary with project verification (revision `2b50b16` or newer)
+Install a Raven binary with Veil support (revision `a3db4be` or newer)
 before setting up the project. Put it on PATH, or set `RAVEN_BIN` to its absolute
 path. To build it yourself, use a separate checkout of
-[Raven](https://github.com/tacogips/raven/tree/2b50b16). Run `odin check cli -vet`
+[Raven](https://github.com/tacogips/raven/tree/a3db4be). Run `odin check cli -vet`
 and `odin build cli -o:none -out:/path/to/bin/raven` there with the pinned Odin
 toolchain. Choose an output outside `.raven`.
 
@@ -14,6 +14,7 @@ toolchain. Choose an output outside `.raven`.
 mise trust
 mise install
 mise run raven:init
+mise exec -- raven veil install   # once per machine
 mise run test
 mise exec -- raven verify --list
 ```
@@ -22,8 +23,8 @@ The setup task installs the binary in the ignored `bin/` directory, runs
 `raven builds prepare`, then runs `raven init` to publish the Odin replay
 package. The test task initializes the template's existing source submodule
 for native dependency checks. Commit the gitlink and `.gitmodules` when
-publishing a generated project's Git repository. The source pin predates
-project verification. The project uses the installed Raven for formal work.
+publishing a generated project's Git repository. The project uses the installed
+Raven for formal work.
 
 After setup, `bin/raven` is first on the mise PATH. To upgrade it, run
 `RAVEN_BIN=/path/to/new/raven mise run build:cli`. Without that override,
@@ -31,8 +32,10 @@ After setup, `bin/raven` is first on the mise PATH. To upgrade it, run
 
 Run `mise exec -- raven verify` for formal verification. The inventory shows
 the Lean proofs, binding and adapter freshness, Quint model checks and Odin
-replays. Set discovery exceptions in `raven.json`. The first TLC check may
-download its backend. `mise run test` also runs the native Lean export oracle,
+replays. Set discovery exceptions in `raven.json`. Models are checked with Veil
+and need no Java. `raven veil install` takes about 5 GB and is shared by all
+projects. To choose its folder, set `[veil] home` in `~/.config/raven/config.toml`.
+`mise run test` also runs the native Lean export oracle,
 IR extraction smoke checks and failure controls. `mise run test:itf` and
 `mise run test:quint` exercise the decoder and typed mutation controls.
 
@@ -168,7 +171,8 @@ outcome and prove the bound separately if the application requires it.
 
 ```text
 raven quint check specs/counter.qnt
-raven quint verify specs/counter.qnt --backend tlc --invariant safe
+raven quint verify specs/counter.qnt --invariant safe
+raven quint refute specs/counter.qnt NAME   # NAME must be violated
 raven quint simulate specs/counter.qnt safe 10 30 42
 raven quint test specs/counter.qnt safe 10 30 42
 ```

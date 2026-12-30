@@ -2,11 +2,11 @@
   "version": 1,
   "models": {
     "specs/counter.qnt": [
-      {"samples": 10, "traces": 10, "steps": 30, "seed": 42, "verify": ["--backend", "tlc"]},
+      {"samples": 10, "traces": 10, "steps": 30, "seed": 42, "verify": ["safe"]},
       {"samples": 30, "traces": 30, "steps": 20, "seed": 7}
     ],
     "specs/itf_showcase.qnt": {"step": "step_", "invariant": "bounded", "samples": 8, "traces": 8, "steps": 5, "seed": 11},
-    "specs/kv_lease.qnt": {"samples": 60, "traces": 60, "steps": 14, "seed": 7, "verify": ["--backend", "tlc"]}
+    "specs/kv_lease.qnt": {"samples": 60, "traces": 60, "steps": 14, "seed": 7, "verify": ["safe"]}
   },
   "replays": {
     "tests/itf": {"models": ["specs/itf_showcase.qnt"]}
