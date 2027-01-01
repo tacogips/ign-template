@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -22,14 +23,14 @@ class GeneratedRavenTest(unittest.TestCase):
         if binary:
             binary = Path(binary).resolve()
             try:
-                help_result = subprocess.run([binary, "--help"], capture_output=True, text=True, errors="replace")
+                help_result = subprocess.run([binary, "formal", "--help"], capture_output=True, text=True, errors="replace")
             except OSError:
                 pass
         if (help_result is None or help_result.returncode != 0
-                or not any(line.lstrip().startswith("raven verify ") and "--list" in line
+                or not any(line.lstrip().startswith("raven formal require")
                            for line in (help_result.stdout + "\n" + help_result.stderr).splitlines())):
             raise RuntimeError(
-                "Run mise run test-odin or set RAVEN_BIN to a Raven with project verification (raven verify --list)"
+                "Run mise run test-odin or set RAVEN_BIN to a Raven with formal coverage support (raven formal require)"
             )
 
         tmp = tempfile.TemporaryDirectory(prefix="odin fixture ")
@@ -88,6 +89,8 @@ class GeneratedRavenTest(unittest.TestCase):
         self.assertFalse((project / "cli").exists())
         stage = self.invoke(project, "git", "ls-files", "--stage", "vendor/raven").stdout
         revision = self.invoke(project, "git", "-C", "vendor/raven", "rev-parse", "HEAD").stdout.strip()
+        with (project / "mise.toml").open("rb") as config:
+            self.assertEqual(revision, tomllib.load(config)["vars"]["raven_revision"])
         self.assertEqual(stage, f"160000 {revision} 0\tvendor/raven\n")
         self.invoke(project, "git", "check-ignore", "vendor/unrelated.odin")
         self.assertFalse((project / "ir").exists())
@@ -96,6 +99,9 @@ class GeneratedRavenTest(unittest.TestCase):
         self.assertTrue((project / "quint-odin/.raven-support").is_file())
         self.assertFalse((project / "quint-odin").is_symlink())
         self.invoke(project, self.raven, "init", "--check")
+        packages = self.invoke(project, self.raven, "builds", "tests", "--list").stdout.splitlines()
+        self.assertIn("counter: native", packages)
+        self.assertIn("tests/safety: native", packages)
 
     def invoke(self, project, *command, env=None, status=0):
         result = subprocess.run(command, cwd=project, env=self.env if env is None else env,
@@ -178,7 +184,7 @@ class GeneratedRavenTest(unittest.TestCase):
         self.invoke(project, sys.executable, "-B", str(safety / "test_check.py"))
         flags = ("-vet", "-vet-nil-deref", "-vet-uninitialized", "-vet-atomic-access", "-o:none",
                  "-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true")
-        self.invoke(project, sys.executable, "scripts/odin-build.py", "test", str(safety / "examples"), *flags)
+        self.invoke(project, sys.executable, "scripts/odin-build.py", "test", "tests/safety", *flags)
 
     def test_partial_preparation_requires_separate_retry(self):
         project = self.generate("partial")

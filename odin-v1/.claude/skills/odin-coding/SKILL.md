@@ -18,7 +18,7 @@ The mistakes below compile without a warning and usually appear to work. Follow 
 rules while writing. Before you use a thread, a `defer` cleanup, an allocation that is
 returned, or a foreign callback, read the matching section of
 [.agents/odin-safety/GUIDE.md](../../../.agents/odin-safety/GUIDE.md) and copy the form in
-`.agents/odin-safety/examples/`, which is compiled and tested.
+`tests/safety/`, which is compiled and tested.
 
 1. **Threads.** Start with `thread.create_and_start_with_poly_data`, never with
    `thread.create` plus `t.data = &x`. Pass a value. Poly data checks the type, but a

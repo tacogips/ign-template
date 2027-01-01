@@ -24,15 +24,7 @@ def run() -> None:
 
         check = h.path("itf_check")
         h.run(["odin", "build", "tests/itf", "-o:none", f"-out:{check}"])
-        h.run(
-            [
-                "quint", "run", "specs/itf_showcase.qnt", "--backend", "rust",
-                "--init", "init", "--step", "step_", "--invariant", "bounded",
-                "--max-samples", "8", "--n-traces", "8", "--max-steps", "5", "--seed", "11",
-                "--out-itf", f"{h.dir}/{{seq}}.itf.json", "--verbosity", "1",
-            ]
-        )  # fmt: skip
-        files = h.traces("*.itf.json", 8)
+        files = h.simulate("specs/itf_showcase.qnt", "bounded", 8, 5, 11)
         h.run([check, *files])
 
         # Every malformed fixture must be rejected with the specific error kind.
@@ -44,9 +36,9 @@ def run() -> None:
 
         # A real trace with one value corrupted must fail the value checks.
         original = read_text(files[0])
-        tampered = sed_first(original, '"step":{"#bigint":"1"}', '"step":{"#bigint":"9"}')
+        tampered = sed_first(original, '"turn":{"#bigint":"1"}', '"turn":{"#bigint":"9"}')
         if tampered == original:
-            tampered = sed_first(original, '"step":{"#bigint":"0"}', '"step":{"#bigint":"9"}')
+            tampered = sed_first(original, '"turn":{"#bigint":"0"}', '"turn":{"#bigint":"9"}')
         tampered_path = h.path("tampered.itf.json")
         Path(tampered_path).write_text(tampered, encoding="utf-8")
         if h.run_to_log([check, tampered_path]) == 0:

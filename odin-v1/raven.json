@@ -1,15 +1,37 @@
 {
   "version": 1,
+  "tests": {
+    "roots": ["counter", "tests/safety"],
+    "programs": {
+      "native": {"flags": ["-vet", "-vet-nil-deref", "-vet-uninitialized", "-vet-atomic-access", "-o:none", "-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true"]}
+    }
+  },
+  "outside": {
+    "places": {
+      ".github/workflows/verify.yml": {"count": 1, "reason": "control", "why": "Install the model checker on a fresh CI runner."},
+      "mise.toml::build": {"count": 1, "reason": "release", "why": "Build the native Lean export for the application."},
+      "mise.toml::run": {"count": 1, "reason": "coverage", "why": "Run the application with its native Lean export."},
+      "mise.toml::test": {"count": 1, "reason": "coverage", "why": "Exercise the compiled Lean function through the Odin FFI."},
+      "mise.toml::test:ir": {"count": 4, "reason": "coverage", "why": "Check that both optional IR examples produce compilable outputs."},
+      "mise.toml::verify:lean": {"count": 1, "reason": "coverage", "why": "Check a standalone proof selected by the caller."},
+      "tests/_port_base_common.py::Harness": {"count": 1, "reason": "tamper", "why": "Keep simulated traces as inputs for the decoder and mutation controls."},
+      "tests/negative.py::run": {"count": 2, "reason": "control", "why": "Require Raven to reject a proof with sorry and a false invariant."},
+      "tests/stage3_quint_connect.py::run": {"count": 3, "reason": "control", "why": "Exercise codegen rejection, then confirm the restored adapter is accepted."}
+    }
+  },
   "models": {
     "specs/counter.qnt": [
       {"samples": 10, "traces": 10, "steps": 30, "seed": 42, "verify": ["safe"]},
       {"samples": 30, "traces": 30, "steps": 20, "seed": 7}
     ],
-    "specs/itf_showcase.qnt": {"step": "step_", "invariant": "bounded", "samples": 8, "traces": 8, "steps": 5, "seed": 11},
+    "specs/itf_showcase.qnt": {"invariant": "bounded", "samples": 8, "traces": 8, "steps": 5, "seed": 11},
     "specs/kv_lease.qnt": {"samples": 60, "traces": 60, "steps": 14, "seed": 7, "verify": ["safe"]}
   },
   "replays": {
-    "tests/itf": {"models": ["specs/itf_showcase.qnt"]}
+    "replay": {"inputs": []},
+    "examples/counter_declarative": {"inputs": []},
+    "examples/kv_lease": {"inputs": []},
+    "tests/itf": {"models": ["specs/itf_showcase.qnt"], "inputs": []}
   },
   "traces": {
     "tests/regression/counter_cap_mutant.itf.json": "examples/counter_declarative"

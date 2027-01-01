@@ -24,7 +24,6 @@ QUINT = raven("raven-quint")
 
 def run() -> None:
     with Harness("stage3") as h:
-        d = h.dir
         backup: list[str] = []  # non-empty while the adapter is tampered
 
         def restore() -> None:
@@ -58,7 +57,7 @@ def run() -> None:
 
         print("== build runners ==", flush=True)
         counter = h.path("counter_declarative")
-        kv = h.path("kv_lease")
+        kv = h.path("kv_lease_clean")
         counter_mutant = h.path("counter_mutant")
         kv_mutant = h.path("kv_lease_mutant")
         h.run(["odin", "build", "examples/counter_declarative", "-o:none", f"-out:{counter}"])
@@ -67,24 +66,8 @@ def run() -> None:
         h.run(["odin", "build", "examples/kv_lease", "-o:none", f"-out:{kv_mutant}", "-define:RAVEN_KV_KEEP_EXPIRED=true"])
 
         print("== real Quint traces replay on the clean implementations ==", flush=True)
-        h.run(
-            [
-                "quint", "run", "specs/counter.qnt", "--backend", "rust", "--invariant", "safe",
-                "--max-samples", "30", "--n-traces", "30", "--max-steps", "20", "--seed", "7",
-                "--out-itf", f"{d}/counter_{{seq}}.itf.json", "--verbosity", "1",
-            ]
-        )  # fmt: skip
-        h.run(
-            [
-                "quint", "run", "specs/kv_lease.qnt", "--backend", "rust", "--invariant", "safe",
-                "--max-samples", "60", "--n-traces", "60", "--max-steps", "14", "--seed", "7",
-                "--out-itf", f"{d}/kv_{{seq}}.itf.json", "--verbosity", "1",
-            ]
-        )  # fmt: skip
-        counter_traces = sorted(str(p) for p in Path(d).glob("counter_*.itf.json"))
-        kv_traces = sorted(str(p) for p in Path(d).glob("kv_*.itf.json"))
-        if not (len(counter_traces) == 30 and len(kv_traces) == 60):
-            raise TestFailure("Incomplete trace sets")
+        counter_traces = h.simulate("specs/counter.qnt", "safe", 30, 20, 7)
+        kv_traces = h.simulate("specs/kv_lease.qnt", "safe", 60, 14, 7)
         h.run([counter, *counter_traces])
         h.run([kv, *kv_traces])
 

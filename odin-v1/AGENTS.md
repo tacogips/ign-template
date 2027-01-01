@@ -4,8 +4,8 @@ Use the odin-coding skill for package changes, raven-quint for state machines
 and raven-lean for verified algorithms. Work from a reviewed invariant or theorem
 and implement the smallest change that satisfies it. Verify in the stages below.
 Use `raven verify --list` to review discovery and `raven verify` to check the project.
-Use a Raven with project verification (a88f0ca or newer) and run `mise run raven:init`
-before checking packages in a fresh checkout.
+Run `mise run raven:init` before checking packages in a fresh checkout.
+The Raven revision and tool versions are in `mise.toml`.
 Keep generated traces and binaries under .raven. Check in a minimized failing
 trace under tests when it becomes a regression test.
 
@@ -52,6 +52,21 @@ work before running more of it in parallel. State the cause in the report.
   on request, and before a release, not in the complete test.
 - Count whole test runs, builds and agents of all checkouts together when choosing
   how many run at once. A large Odin build uses every core and several gigabytes.
+
+- One whole test of a repository at a time on a machine. An agent never starts one
+  to prove its own change, and it leaves no process behind.
+- Before the whole test look for fault controls whose text the change removed. This
+  takes seconds, and the whole test would find them an hour later.
+- Take the number and names of tests from the source. Never write a fixed count
+  that every new test has to change.
+- Run the complete test of a joined branch before the next branch is joined.
+- A whole test reports failures while it runs. Do not call a running test clean
+  because its log shows none yet.
+- The commit message of a repair has lines `Problem:`, `Cause:`, `Fix:` and
+  `Checked:`, with numbers before and after and with what was not checked.
+- A check never names the version of a tool. Read the version from `mise.toml`.
+- A summary of a mise run counts the lines `exited with status`, which appear
+  only at the end.
 
 ## Safety and builds
 

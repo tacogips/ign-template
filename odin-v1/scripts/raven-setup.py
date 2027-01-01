@@ -2,10 +2,15 @@
 from pathlib import Path
 import subprocess
 import sys
+import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
 RAVEN = Path("vendor/raven")
-INITIAL_REVISION = "a88f0ca448f24eeebbd999dc8bfed61ff94c4952"
+
+
+def revision():
+    with (ROOT / "mise.toml").open("rb") as config:
+        return tomllib.load(config)["vars"]["raven_revision"]
 
 
 def git(*args, capture=False):
@@ -23,7 +28,7 @@ def setup():
     entries = git("ls-files", "--stage", "--", str(RAVEN), capture=True)
     if not entries:
         git("add", "--", ".gitmodules")
-        git("update-index", "--add", "--cacheinfo", f"160000,{INITIAL_REVISION},{RAVEN}")
+        git("update-index", "--add", "--cacheinfo", f"160000,{revision()},{RAVEN}")
     elif len(entries.splitlines()) != 1 or not entries.startswith("160000 ") or not entries.endswith(f" 0\t{RAVEN}"):
         raise ValueError(f"{RAVEN} must be a Git submodule")
 
@@ -32,6 +37,9 @@ def setup():
 
 if __name__ == "__main__":
     try:
-        setup()
+        if sys.argv[1:] == ["--revision"]:
+            print(revision())
+        else:
+            setup()
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         sys.exit(f"Raven setup: {error}")

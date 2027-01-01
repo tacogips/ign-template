@@ -8,18 +8,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: jdx/mise-action@v3
-      - uses: actions/checkout@v4
-        with:
-          repository: tacogips/raven
-          ref: a88f0ca448f24eeebbd999dc8bfed61ff94c4952
-          path: bin/raven-source
-          persist-credentials: false
-      - name: Build the Raven CLI
+      - name: Build the pinned Raven CLI
         run: |
-          mise exec -- odin check bin/raven-source/cli -vet
-          mise exec -- odin build bin/raven-source/cli -o:none -out:"$RUNNER_TEMP/raven"
-          echo "RAVEN_BIN=$RUNNER_TEMP/raven" >> "$GITHUB_ENV"
-          echo "RAVEN_VEIL_HOME=$RUNNER_TEMP/raven-veil" >> "$GITHUB_ENV"
+          mise run raven:checkout
+          mise run build:cli
       - name: Install the Veil model checker
-        run: mise exec -- "$RAVEN_BIN" veil install
+        run: mise exec -- bin/raven veil install
       - run: mise run test

@@ -8,7 +8,7 @@ module itf_showcase {
     | Count(int)
     | Pair((int, str))
 
-  var step: int
+  var turn: int
   var pairs: Set[(int, str)]
   var index: str -> List[Item]
   var event: Event
@@ -19,7 +19,7 @@ module itf_showcase {
   var empty_list: List[int]
 
   action init = all {
-    step' = 0,
+    turn' = 0,
     pairs' = Set(),
     index' = Map(),
     event' = Nothing,
@@ -30,11 +30,11 @@ module itf_showcase {
     empty_list' = List(),
   }
 
-  action step_ = {
+  action step = {
     nondet n = Set(-3, -1, 0, 2).oneOf()
     nondet k = Set("a", "b").oneOf()
     all {
-      step' = step + 1,
+      turn' = turn + 1,
       pairs' = pairs.union(Set((n, k), (n + 1, k))),
       index' = index.put(k, [{ id: n, tags: [k, "t"] }, { id: n + 1, tags: [] }]),
       event' = if (n < 0) Count(n) else if (n == 0) Nothing else Pair((n, k)),
@@ -46,5 +46,5 @@ module itf_showcase {
     }
   }
 
-  val bounded = step >= 0 and step <= 10
+  val bounded = turn >= 0 and turn <= 10
 }

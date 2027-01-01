@@ -1,6 +1,6 @@
 package main
 
-// Decodes real `quint run specs/itf_showcase.qnt` traces with the Odin ITF
+// Decodes real `raven verify specs/itf_showcase.qnt` traces with the Odin ITF
 // decoder and verifies exact nested values, >64-bit integers and checked
 // conversions. Exit status 0 only if every check passes on every trace.
 
@@ -31,14 +31,14 @@ check_state :: proc(tr: ^q.Trace, i: int, prev_pairs: int) -> int {
     s, rerr := q.expect_record(tr.states[i])
     check(rerr == nil, "state %d is not a record", i)
     if rerr != nil { return prev_pairs }
-    names := []string{"big", "delta", "empty_list", "empty_map", "empty_set", "event", "index", "pairs", "step"}
+    names := []string{"big", "delta", "empty_list", "empty_map", "empty_set", "event", "index", "pairs", "turn"}
     check(q.require_exact_fields(s, names) == nil, "state %d field set", i)
 
     meta_index, merr := q.expect_int(field(tr.state_meta[i], "index"), int)
     check(merr == nil && meta_index == i, "state %d #meta.index = %d", i, meta_index)
 
-    step, serr := q.expect_int(field(s, "step"), i64)
-    check(serr == nil && step == i64(i), "state %d step", i)
+    turn, serr := q.expect_int(field(s, "turn"), i64)
+    check(serr == nil && turn == i64(i), "state %d turn", i)
 
     big, berr := q.expect_big(field(s, "big"))
     expected := fmt.tprintf("%s%d", BIG_BASE[:len(BIG_BASE) - 1], i) // 10^30 + i, i < 10

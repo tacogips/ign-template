@@ -64,10 +64,11 @@ ign checkout github.com/tacogips/ign-template/swift-v1 --dry-run
 ign checkout github.com/tacogips/ign-template/tauri-v1 --dry-run
 ```
 
-For a generated Odin project, install Raven with project verification
-(revision `a88f0ca` or newer) and run `mise run raven:init`. Use
-`mise run verify:formal` to check proofs, models, bindings and replays.
-See the [Odin template README](odin-v1/README.md) for bootstrap and testing.
+For a generated Odin project, run `mise run raven:init`. It can build the
+Raven revision pinned in the project's `mise.toml` or install an executable
+supplied via `RAVEN_BIN`. Use `mise run verify:coverage` to check proofs,
+models, bindings and replays. See the [Odin template README](odin-v1/README.md)
+for bootstrap and testing.
 
 ## Lean 4 Verification
 

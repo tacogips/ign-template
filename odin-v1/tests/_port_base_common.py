@@ -126,6 +126,16 @@ class Harness:
         if code:
             raise TestFailure(f"command failed ({code}): {' '.join(argv)}", code)
 
+    def simulate(self, spec: str, invariant: str, traces: int, steps: int, seed: int) -> list[str]:
+        destination = self.path(Path(spec).stem)
+        self.run([
+            raven("raven"), "quint", "simulate", spec, invariant, str(traces), str(steps), str(seed),
+            "--after-simulate", sys.executable, "-B", "-c",
+            'import os, shutil, sys; shutil.copytree(os.environ["RAVEN_TRACE_DIR"], sys.argv[1])',
+            destination,
+        ])
+        return self.traces(f"{Path(spec).stem}/*.itf.json", traces)
+
     def run_to_log(self, argv: list[str], env: dict[str, str] | None = None, log: str | None = None) -> int:
         with open(log or self.log, "wb") as fh:
             return self._execute(argv, env, fh, subprocess.STDOUT)
